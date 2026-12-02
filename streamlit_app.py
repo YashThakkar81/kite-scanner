@@ -74,15 +74,21 @@ IST = pytz.timezone('Asia/Kolkata')
 # is still cut off on your screen, raise it on a bigger screen / with browser zoom at 80-90%).
 FOCUS_HEIGHT = 580                    # starting chart height (px) in Focus mode
 # ================================================================
-# V11 — PWH BREAK (Previous Week High) ALERT + DASHBOARD TAB (everything else is exactly as V10)
+# V12 — the V11 "PWH Break" alert/tab is renamed "HAPPY HAPPY" everywhere (sidebar toggles, dashboard tab, toasts, Telegram,
+#       chart page list), and its Telegram message now mirrors the HAPPY SF alert exactly:
+#            HAPPY HAPPY: SYMBOL
+#            Entry: ₹144.5
+#            Chart: Open TV
+#       The logic is unchanged: a stock on the Google Sheet's HAPPY SF page whose price is ABOVE its Previous Week High (PWH).
+# V11 — HAPPY HAPPY (Previous Week High) ALERT + DASHBOARD TAB (everything else is exactly as V10)
 # ================================================================
 #  The app reads the Google Sheet's "HAPPY SF" page (the stocks that already passed Change %, Vol M, 15m Donchian,
 #  RSI >= 60 and RSI above its EMA34) and checks each one's live price against its PREVIOUS WEEK'S HIGH (PWH).
-#   - A stock whose price is ABOVE its PWH is listed in the new dashboard tab "🏔️ PWH Break" and, once per stock per day,
-#     sent to Telegram: "PWH BREAK: SYMBOL" with LTP, PWH, % above PWH, Change %, Vol M and Daily VO.
+#   - A stock whose price is ABOVE its PWH is listed in the new dashboard tab "🏔️ HAPPY HAPPY" and, once per stock per day,
+#     sent to Telegram in the HAPPY SF layout (V12: title, Entry, Chart). The dashboard tab shows LTP, PWH, % above PWH, Change %, Vol M, Daily VO.
 #   - Telegram: the master switch below stays OFF (all other Telegram paths stay off); ONLY the PWH alert has its own
-#     sidebar toggle "📨 PWH Break Telegram alerts", which is ON by default (PWH_TG_DEFAULT_ON). The scan itself has
-#     "🏔 PWH Break scan", ON by default (PWH_SCAN_DEFAULT_ON).
+#     sidebar toggle "📨 HAPPY HAPPY Telegram alerts", which is ON by default (PWH_TG_DEFAULT_ON). The scan itself has
+#     "🏔 HAPPY HAPPY scan", ON by default (PWH_SCAN_DEFAULT_ON).
 #   - PWH comes from the stock's daily candles, fetched once per stock per week (about 3 per second, spread over the first
 #     few refreshes) — no extra Kite calls on normal refreshes. The HAPPY SF stocks missing from the scanner sheets get one
 #     extra quote call per 100 stocks.
@@ -91,10 +97,10 @@ FOCUS_HEIGHT = 580                    # starting chart height (px) in Focus mode
 #   - Like every alert in this app it only runs when the dashboard refreshes (app open in a browser, auto-refresh not
 #     Paused) — use "Every 2 min" or "Every 5 min" for the PWH alerts while keeping the charts calm.
 # ================================================================
-PWH_SCAN_DEFAULT_ON = True            # V11: "🏔 PWH Break scan" toggle starts ON
-PWH_TG_DEFAULT_ON = True              # V11: "📨 PWH Break Telegram alerts" toggle starts ON (independent of the master switch)
+PWH_SCAN_DEFAULT_ON = True            # V11: "🏔 HAPPY HAPPY scan" toggle starts ON
+PWH_TG_DEFAULT_ON = True              # V11: "📨 HAPPY HAPPY Telegram alerts" toggle starts ON (independent of the master switch)
 PWH_SHEET = "HAPPY SF"                # Google Sheet page whose stocks are checked against PWH
-PWH_ALERT_TYPE = "PWH Break"
+PWH_ALERT_TYPE = "HAPPY HAPPY"
 PWH_EMOJI = "🏔️"
 PWH_MAX_EXT_PCT = 0.0                 # 0 = off. e.g. 3.0 = alert only while the price is at most 3% above PWH (not chasing)
 PWH_MAX_TG_PER_RUN = 8                # individual Telegram messages per refresh; the rest go in one combined message
@@ -610,7 +616,7 @@ def calculate_5star_score(df_15m, df_1h, df_day, df_week, vol_osc_pct=None, vol_
 def send_telegram_raw(message, allow_pwh=False):
     # V7: master switch (sidebar "📨 Telegram notifications"), OFF by default. Every Telegram message of this app
     # (entry, exit, book-profit) goes through this one function, so nothing is sent while the switch is off.
-    # V11: PWH Break messages pass allow_pwh=True and are controlled ONLY by their own toggle "📨 PWH Break Telegram alerts".
+    # V11: HAPPY HAPPY messages pass allow_pwh=True and are controlled ONLY by their own toggle "📨 HAPPY HAPPY Telegram alerts".
     if allow_pwh:
         if not st.session_state.get("pwh_tg_enabled", PWH_TG_DEFAULT_ON):
             return
@@ -963,12 +969,16 @@ def _clean_sheet_symbol(raw):
     t = t.replace('=', '').replace('"', '').strip().upper()
     return t if t and t not in ('NAN', 'SYMBOL', 'INDEX') else ""
 
+def _tg_price(x):
+    """144.50 -> '144.5', 1636.80 -> '1636.8', 100.00 -> '100' (the same look as the HAPPY SF alert)."""
+    return f"{float(x):.2f}".rstrip("0").rstrip(".")
+
 def trigger_pwh_alert(symbol, ltp, pwh, above_pct, chg, volm, vo, chart_url="", send_tg=True):
     """Toast + browser notification (+ Telegram when send_tg and the PWH toggle is on)."""
     notification_js = f"""
     <script>
     if (Notification.permission === "granted") {{
-        const n = new Notification("PWH Break: {symbol}", {{
+        const n = new Notification("HAPPY HAPPY: {symbol}", {{
             body: "Price: {ltp}  (+{above_pct:.2f}% above PWH {pwh})",
             icon: "https://kite.zerodha.com/static/images/kite-logo.svg"
         }});
@@ -977,13 +987,13 @@ def trigger_pwh_alert(symbol, ltp, pwh, above_pct, chg, volm, vo, chart_url="", 
     </script>
     """
     components.html(notification_js, height=0)
-    st.toast(f"PWH Break: {symbol} (+{above_pct:.2f}% above PWH)", icon="🏔️")
+    st.toast(f"HAPPY HAPPY: {symbol} (+{above_pct:.2f}% above PWH)", icon="🏔️")
     if send_tg:
-        chart_link = f'<a href="{chart_url}">Open TV \u2197</a>' if chart_url else ""
+        # V12: same three-line layout as the HAPPY SF alert:  HAPPY HAPPY: SYMBOL / Entry: price / Chart: Open TV
+        chart_link = f'<a href="{chart_url}">Open TV</a>' if chart_url else ""
         message = (
-            f"<b>{PWH_EMOJI} PWH BREAK: {symbol}</b>\n"
-            f"LTP: \u20b9{ltp:.2f}  |  PWH: \u20b9{pwh:.2f} (+{above_pct:.2f}%)\n"
-            f"Change: {chg:.2f}%  |  Vol M: {volm}  |  Daily VO: {vo}\n"
+            f"{PWH_ALERT_TYPE}: {symbol}\n"
+            f"Entry: \u20b9{_tg_price(ltp)}\n"
             f"Chart: {chart_link}"
         )
         send_telegram_raw(message, allow_pwh=True)
@@ -2917,12 +2927,12 @@ with st.sidebar:
     )
     st.caption("Telegram from this app: ON ✅" if tg_master else "Telegram from this app: OFF 🔕 (default)")
     st.toggle(
-        "🏔 PWH Break scan (HAPPY SF stocks above Previous Week High)", value=PWH_SCAN_DEFAULT_ON, key="pwh_enabled",
+        "🏔 HAPPY HAPPY scan (HAPPY SF stocks above Previous Week High)", value=PWH_SCAN_DEFAULT_ON, key="pwh_enabled",
         help="Reads the Google Sheet's HAPPY SF page and lists every stock trading above its Previous Week High in the "
-             "'🏔️ PWH Break' dashboard tab. ON by default."
+             "'🏔️ HAPPY HAPPY' dashboard tab. ON by default."
     )
     st.toggle(
-        "📨 PWH Break Telegram alerts", value=PWH_TG_DEFAULT_ON, key="pwh_tg_enabled",
+        "📨 HAPPY HAPPY Telegram alerts", value=PWH_TG_DEFAULT_ON, key="pwh_tg_enabled",
         help="Sends ONE Telegram message per stock per day when it first trades above its Previous Week High. "
              "Works independently of the master switch above (which keeps every other alert off). ON by default. "
              "Needs the dashboard to be refreshing (not Paused)."
@@ -3434,7 +3444,7 @@ if 'access_token' in st.session_state:
         except Exception:
             continue
 
-    # --- V11: PWH BREAK SCAN (HAPPY SF stocks vs Previous Week High) ---
+    # --- V11: HAPPY HAPPY SCAN (HAPPY SF stocks vs Previous Week High) ---
     pwh_scan_on = bool(st.session_state.get("pwh_enabled", PWH_SCAN_DEFAULT_ON))
     df_pwh = pd.DataFrame()
     pwh_count = 0
@@ -3482,7 +3492,7 @@ if 'access_token' in st.session_state:
             token_by_sym = {x: _pq(x)["instrument_token"] for x in sf_info if _pq(x) and _pq(x).get("instrument_token")}
             pwh_map = get_pwh_map(st.session_state.access_token, API_KEY, token_by_sym)
             pwh_checked = len(pwh_map)
-            _today_done = {e.get("Symbol") for e in load_todays_triggers().get("entries", []) if e.get("Type") == PWH_ALERT_TYPE}
+            _today_done = {e.get("Symbol") for e in load_todays_triggers().get("entries", []) if e.get("Type") in (PWH_ALERT_TYPE, "PWH Break")}   # V12: stocks already alerted today under the old name count as done
             _rows = []
             for sym_c, pwh in pwh_map.items():
                 q = _pq(sym_c)
@@ -3533,8 +3543,8 @@ if 'access_token' in st.session_state:
                 if len(_fresh) > PWH_MAX_TG_PER_RUN:
                     _rest = _fresh[PWH_MAX_TG_PER_RUN:]
                     send_telegram_raw(
-                        f"<b>{PWH_EMOJI} PWH BREAK: {len(_rest)} more stocks</b>\n"
-                        + ", ".join(f"{r['Symbol']} (+{r['% Above PWH']:.1f}%)" for r in _rest[:40]),
+                        f"{PWH_ALERT_TYPE}: {len(_rest)} more stocks\n"
+                        + "\n".join(f"{r['Symbol']}  Entry: \u20b9{_tg_price(r['LTP'])}" for r in _rest[:40]),
                         allow_pwh=True
                     )
             if not df_pwh.empty:
@@ -3640,7 +3650,7 @@ if 'access_token' in st.session_state:
             f"📊 Market ({len(df_display)})",
             f"🔥 Volume ({vol_count})",
             f"📈 Donchian 15m ({dc_count})",
-            f"{PWH_EMOJI} PWH Break ({pwh_count})",
+            f"{PWH_EMOJI} HAPPY HAPPY ({pwh_count})",
             f"📋 GSheet Alert_Log ({sheet_log_count})",
             f"📜 Live History ({history_count})"
         ])
@@ -3736,9 +3746,9 @@ if 'access_token' in st.session_state:
             display_data(df_dc_filtered)
 
         with t_pwh:
-            st.subheader(f"{PWH_EMOJI} PWH Break — HAPPY SF stocks trading above their Previous Week High")
+            st.subheader(f"{PWH_EMOJI} HAPPY HAPPY — HAPPY SF stocks trading above their Previous Week High")
             if not pwh_scan_on:
-                st.info("PWH Break scan is switched OFF in the sidebar.")
+                st.info("HAPPY HAPPY scan is switched OFF in the sidebar.")
             else:
                 st.caption(f"{pwh_count} of {pwh_sf_total} HAPPY SF stocks are above PWH. " + (pwh_note or "")
                            + (f" Telegram: {'ON' if st.session_state.get('pwh_tg_enabled', PWH_TG_DEFAULT_ON) else 'OFF'}"
@@ -3883,7 +3893,7 @@ if 'access_token' in st.session_state:
             "📊 Market (filtered)": _uniq(df_display["Symbol"].tolist()),
             "🔥 Volume": _vol_syms,
             "📈 Donchian 15m": _dc_syms,
-            f"{PWH_EMOJI} PWH Break": (_uniq(df_pwh["Symbol"].tolist()) if not df_pwh.empty else []),
+            f"{PWH_EMOJI} HAPPY HAPPY": (_uniq(df_pwh["Symbol"].tolist()) if not df_pwh.empty else []),
             "📋 GSheet Alert_Log": _gs_syms,
             "🎯 Active Trades": _uniq(list(_active_now.keys())),
             "📅 Today's Triggered": _uniq([e.get("Symbol", "") for e in _today_entries]),
