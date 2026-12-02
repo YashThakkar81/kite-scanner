@@ -73,6 +73,32 @@ IST = pytz.timezone('Asia/Kolkata')
 # and the chart height comes from the sidebar slider "Focus chart height" (start value below; lower it if the bottom line
 # is still cut off on your screen, raise it on a bigger screen / with browser zoom at 80-90%).
 FOCUS_HEIGHT = 580                    # starting chart height (px) in Focus mode
+# ================================================================
+# V11 — PWH BREAK (Previous Week High) ALERT + DASHBOARD TAB (everything else is exactly as V10)
+# ================================================================
+#  The app reads the Google Sheet's "HAPPY SF" page (the stocks that already passed Change %, Vol M, 15m Donchian,
+#  RSI >= 60 and RSI above its EMA34) and checks each one's live price against its PREVIOUS WEEK'S HIGH (PWH).
+#   - A stock whose price is ABOVE its PWH is listed in the new dashboard tab "🏔️ PWH Break" and, once per stock per day,
+#     sent to Telegram: "PWH BREAK: SYMBOL" with LTP, PWH, % above PWH, Change %, Vol M and Daily VO.
+#   - Telegram: the master switch below stays OFF (all other Telegram paths stay off); ONLY the PWH alert has its own
+#     sidebar toggle "📨 PWH Break Telegram alerts", which is ON by default (PWH_TG_DEFAULT_ON). The scan itself has
+#     "🏔 PWH Break scan", ON by default (PWH_SCAN_DEFAULT_ON).
+#   - PWH comes from the stock's daily candles, fetched once per stock per week (about 3 per second, spread over the first
+#     few refreshes) — no extra Kite calls on normal refreshes. The HAPPY SF stocks missing from the scanner sheets get one
+#     extra quote call per 100 stocks.
+#   - Flood guard: at most PWH_MAX_TG_PER_RUN individual Telegram messages per refresh; any more are sent as ONE combined
+#     message (e.g. right after a restart, when many stocks are already above PWH).
+#   - Like every alert in this app it only runs when the dashboard refreshes (app open in a browser, auto-refresh not
+#     Paused) — use "Every 2 min" or "Every 5 min" for the PWH alerts while keeping the charts calm.
+# ================================================================
+PWH_SCAN_DEFAULT_ON = True            # V11: "🏔 PWH Break scan" toggle starts ON
+PWH_TG_DEFAULT_ON = True              # V11: "📨 PWH Break Telegram alerts" toggle starts ON (independent of the master switch)
+PWH_SHEET = "HAPPY SF"                # Google Sheet page whose stocks are checked against PWH
+PWH_ALERT_TYPE = "PWH Break"
+PWH_EMOJI = "🏔️"
+PWH_MAX_EXT_PCT = 0.0                 # 0 = off. e.g. 3.0 = alert only while the price is at most 3% above PWH (not chasing)
+PWH_MAX_TG_PER_RUN = 8                # individual Telegram messages per refresh; the rest go in one combined message
+PWH_FETCH_PER_RUN = 45                # PWH daily-candle downloads per refresh (about 3 per second)
 CHART_LAYOUTS = ["2 side by side", "2 stacked", "1 chart (as before)"]
 DEFAULT_CHART_LAYOUT = "2 side by side"
 TELEGRAM_DEFAULT_ON = False          # V7: Telegram master switch starts OFF (set True to restore the old behaviour)
@@ -581,10 +607,14 @@ def calculate_5star_score(df_15m, df_1h, df_day, df_week, vol_osc_pct=None, vol_
 
 # --- 2. PC & TELEGRAM NOTIFICATION ENGINE ---
 
-def send_telegram_raw(message):
+def send_telegram_raw(message, allow_pwh=False):
     # V7: master switch (sidebar "📨 Telegram notifications"), OFF by default. Every Telegram message of this app
     # (entry, exit, book-profit) goes through this one function, so nothing is sent while the switch is off.
-    if not st.session_state.get("tg_enabled", TELEGRAM_DEFAULT_ON):
+    # V11: PWH Break messages pass allow_pwh=True and are controlled ONLY by their own toggle "📨 PWH Break Telegram alerts".
+    if allow_pwh:
+        if not st.session_state.get("pwh_tg_enabled", PWH_TG_DEFAULT_ON):
+            return
+    elif not st.session_state.get("tg_enabled", TELEGRAM_DEFAULT_ON):
         return
     try:
         bot_token = st.secrets["TELEGRAM_BOT_TOKEN"]
@@ -875,6 +905,88 @@ def get_daily_avg_vol_20(access_token, api_key, symbols):
             pass
 
     return avg_vol_map
+
+# --- V11: PWH (PREVIOUS WEEK HIGH) BREAK ---
+
+def _prev_week_high_from_candles(hist, today_date):
+    """High of the last COMPLETED calendar week (Mon-Sun) before today's week, from daily candles."""
+    monday = today_date - timedelta(days=today_date.weekday())
+    weekly = {}
+    for c in hist or []:
+        d = c.get("date")
+        d = d.date() if hasattr(d, "date") else d
+        if d is None or d >= monday:
+            continue
+        h = float(c.get("high") or 0)
+        key = d.isocalendar()[:2]
+        weekly[key] = max(weekly.get(key, 0.0), h)
+    return weekly[max(weekly)] if weekly else 0.0
+
+def _fetch_pwh_one(kite_inst, token):
+    try:
+        today = datetime.now(IST).date()
+        hist = kite_inst.historical_data(token, today - timedelta(days=30), today, "day")
+        v = _prev_week_high_from_candles(hist, today)
+        time.sleep(1.0)            # three workers x one call per second = about 3 historical calls per second (Kite limit)
+        return v if v > 0 else 0.0
+    except Exception:
+        time.sleep(1.0)
+        return 0.0
+
+def get_pwh_map(access_token, api_key, token_by_sym):
+    """{symbol: PWH}. Kept in session_state for the whole week; only symbols not fetched yet (or failed more than
+    10 minutes ago) are downloaded, at most PWH_FETCH_PER_RUN per refresh."""
+    monday = (datetime.now(IST).date() - timedelta(days=datetime.now(IST).date().weekday())).isoformat()
+    if st.session_state.get("pwh_week") != monday:
+        st.session_state["pwh_week"] = monday
+        st.session_state["pwh_cache"] = {}
+    cache = st.session_state["pwh_cache"]
+    now_ts = time.time()
+    need = [s for s in token_by_sym
+            if s not in cache or (cache[s]["v"] <= 0 and now_ts - cache[s]["ts"] > 600)][:PWH_FETCH_PER_RUN]
+    if need:
+        k = KiteConnect(api_key=api_key)
+        k.set_access_token(access_token)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            futs = {s: ex.submit(_fetch_pwh_one, k, token_by_sym[s]) for s in need}
+            for s, f in futs.items():
+                try:
+                    cache[s] = {"v": float(f.result()), "ts": time.time()}
+                except Exception:
+                    cache[s] = {"v": 0.0, "ts": time.time()}
+    return {s: cache[s]["v"] for s in token_by_sym if s in cache and cache[s]["v"] > 0}
+
+def _clean_sheet_symbol(raw):
+    t = str(raw).strip()
+    if '=' in t:
+        t = t.split('"')[1] if '"' in t else t
+    t = t.replace('=', '').replace('"', '').strip().upper()
+    return t if t and t not in ('NAN', 'SYMBOL', 'INDEX') else ""
+
+def trigger_pwh_alert(symbol, ltp, pwh, above_pct, chg, volm, vo, chart_url="", send_tg=True):
+    """Toast + browser notification (+ Telegram when send_tg and the PWH toggle is on)."""
+    notification_js = f"""
+    <script>
+    if (Notification.permission === "granted") {{
+        const n = new Notification("PWH Break: {symbol}", {{
+            body: "Price: {ltp}  (+{above_pct:.2f}% above PWH {pwh})",
+            icon: "https://kite.zerodha.com/static/images/kite-logo.svg"
+        }});
+        setTimeout(() => n.close(), 5000);
+    }}
+    </script>
+    """
+    components.html(notification_js, height=0)
+    st.toast(f"PWH Break: {symbol} (+{above_pct:.2f}% above PWH)", icon="🏔️")
+    if send_tg:
+        chart_link = f'<a href="{chart_url}">Open TV \u2197</a>' if chart_url else ""
+        message = (
+            f"<b>{PWH_EMOJI} PWH BREAK: {symbol}</b>\n"
+            f"LTP: \u20b9{ltp:.2f}  |  PWH: \u20b9{pwh:.2f} (+{above_pct:.2f}%)\n"
+            f"Change: {chg:.2f}%  |  Vol M: {volm}  |  Daily VO: {vo}\n"
+            f"Chart: {chart_link}"
+        )
+        send_telegram_raw(message, allow_pwh=True)
 
 # --- 5. MARKET HOURS UTILITY ---
 
@@ -2804,6 +2916,17 @@ with st.sidebar:
              "keeps sending its own Telegram alerts. Turn ON only if you want this app to send them too."
     )
     st.caption("Telegram from this app: ON ✅" if tg_master else "Telegram from this app: OFF 🔕 (default)")
+    st.toggle(
+        "🏔 PWH Break scan (HAPPY SF stocks above Previous Week High)", value=PWH_SCAN_DEFAULT_ON, key="pwh_enabled",
+        help="Reads the Google Sheet's HAPPY SF page and lists every stock trading above its Previous Week High in the "
+             "'🏔️ PWH Break' dashboard tab. ON by default."
+    )
+    st.toggle(
+        "📨 PWH Break Telegram alerts", value=PWH_TG_DEFAULT_ON, key="pwh_tg_enabled",
+        help="Sends ONE Telegram message per stock per day when it first trades above its Previous Week High. "
+             "Works independently of the master switch above (which keeps every other alert off). ON by default. "
+             "Needs the dashboard to be refreshing (not Paused)."
+    )
     show_all_stocks = st.toggle("Show All Stocks (< 1%)", value=False)
 
     # V6: the new default alert — ON by default (dashboard tab + PC/Telegram).
@@ -3311,6 +3434,114 @@ if 'access_token' in st.session_state:
         except Exception:
             continue
 
+    # --- V11: PWH BREAK SCAN (HAPPY SF stocks vs Previous Week High) ---
+    pwh_scan_on = bool(st.session_state.get("pwh_enabled", PWH_SCAN_DEFAULT_ON))
+    df_pwh = pd.DataFrame()
+    pwh_count = 0
+    pwh_sf_total = 0
+    pwh_checked = 0
+    pwh_note = ""
+    if pwh_scan_on:
+        try:
+            df_sf = conn.read(worksheet=PWH_SHEET, ttl=60)
+        except Exception:
+            df_sf = pd.DataFrame()
+            pwh_note = "Could not read the HAPPY SF page of the Google Sheet."
+        sf_info = {}
+        try:
+            if df_sf is not None and not df_sf.empty:
+                cols = {str(c).strip().upper(): c for c in df_sf.columns}
+                def _col(name):
+                    return cols.get(name.upper())
+                for _, row in df_sf.iterrows():
+                    sym_c = _clean_sheet_symbol(row.iloc[0])
+                    if not sym_c:
+                        continue
+                    def _val(name, default="N/A"):
+                        c = _col(name)
+                        if c is None:
+                            return default
+                        v = row[c]
+                        return default if pd.isna(v) else v
+                    sf_info[sym_c] = {
+                        "volm": _val("Vol M"), "vo": _val("Daily VO %"), "ftt": _val("FTT"),
+                    }
+        except Exception:
+            pass
+        pwh_sf_total = len(sf_info)
+        if sf_info:
+            pwh_quotes = {}
+            _missing = [f"NSE:{x}" for x in sf_info if f"NSE:{x}" not in full_quotes]
+            for _i in range(0, len(_missing), 100):
+                try:
+                    pwh_quotes.update(st.session_state.kite.quote(_missing[_i:_i + 100]))
+                except Exception:
+                    pass
+            def _pq(sym_c):
+                return full_quotes.get(f"NSE:{sym_c}") or pwh_quotes.get(f"NSE:{sym_c}")
+            token_by_sym = {x: _pq(x)["instrument_token"] for x in sf_info if _pq(x) and _pq(x).get("instrument_token")}
+            pwh_map = get_pwh_map(st.session_state.access_token, API_KEY, token_by_sym)
+            pwh_checked = len(pwh_map)
+            _today_done = {e.get("Symbol") for e in load_todays_triggers().get("entries", []) if e.get("Type") == PWH_ALERT_TYPE}
+            _rows = []
+            for sym_c, pwh in pwh_map.items():
+                q = _pq(sym_c)
+                ltp = float(q.get("last_price") or 0)
+                cl = float((q.get("ohlc") or {}).get("close") or 0)
+                if ltp <= 0 or pwh <= 0 or ltp <= pwh:
+                    continue
+                above = (ltp / pwh - 1.0) * 100.0
+                chg = ((ltp - cl) / cl * 100.0) if cl > 0 else 0.0
+                avg_v = avg_vols_20.get(f"NSE:{sym_c}", 0)
+                vol_live = q.get("volume")
+                if avg_v and 0 < avg_v < 999999999 and vol_live is not None:
+                    volm_txt = format_volume_multiple(vol_live / avg_v)
+                else:
+                    volm_txt = str(sf_info[sym_c]["volm"])
+                vo_v = sf_info[sym_c]["vo"]
+                try:
+                    vo_f = float(str(vo_v).replace('%', '').replace(',', '').strip())
+                    if abs(vo_f) <= 1.0 and vo_f != 0 and '%' not in str(vo_v):
+                        vo_f *= 100.0
+                    vo_txt = f"{vo_f:.2f}%"
+                except Exception:
+                    vo_txt = str(vo_v)
+                tv_u = f"https://in.tradingview.com/chart/?symbol=NSE:{sym_c}"
+                _rows.append({
+                    "Symbol": sym_c, "LTP": ltp, "PWH": pwh, "% Above PWH": round(above, 2),
+                    "Change %": round(chg, 2), "Vol M": volm_txt, "Daily VO %": vo_txt,
+                    "SF FTT": str(sf_info[sym_c]["ftt"]), "Chart": tv_u,
+                    "_new": sym_c not in _today_done,
+                })
+            _rows.sort(key=lambda r: -r["% Above PWH"])
+            if _rows:
+                df_pwh = pd.DataFrame(_rows)
+            pwh_count = len(_rows)
+
+            # alerts: first time today above PWH (optionally only while not too far above it)
+            if market_active:
+                _fresh = [r for r in _rows if r["_new"] and (PWH_MAX_EXT_PCT <= 0 or r["% Above PWH"] <= PWH_MAX_EXT_PCT)]
+                for _n, r in enumerate(_fresh):
+                    solo = _n < PWH_MAX_TG_PER_RUN
+                    trigger_pwh_alert(r["Symbol"], r["LTP"], r["PWH"], r["% Above PWH"], r["Change %"],
+                                      r["Vol M"], r["Daily VO %"], chart_url=r["Chart"], send_tg=solo)
+                    st.session_state.alerts_history.append({
+                        "Symbol": r["Symbol"], "Type": PWH_ALERT_TYPE, "Score": PWH_EMOJI,
+                        "Time": now_ist.strftime("%H:%M:%S"), "LTP": r["LTP"], "Chart": r["Chart"]
+                    })
+                    log_todays_trigger(r["Symbol"], PWH_ALERT_TYPE, PWH_EMOJI, r["LTP"], chart_url=r["Chart"])
+                if len(_fresh) > PWH_MAX_TG_PER_RUN:
+                    _rest = _fresh[PWH_MAX_TG_PER_RUN:]
+                    send_telegram_raw(
+                        f"<b>{PWH_EMOJI} PWH BREAK: {len(_rest)} more stocks</b>\n"
+                        + ", ".join(f"{r['Symbol']} (+{r['% Above PWH']:.1f}%)" for r in _rest[:40]),
+                        allow_pwh=True
+                    )
+            if not df_pwh.empty:
+                df_pwh = df_pwh.drop(columns=["_new"], errors="ignore")
+            if pwh_checked < len(token_by_sym):
+                pwh_note = f"PWH loaded for {pwh_checked} of {len(token_by_sym)} HAPPY SF stocks (the rest load over the next refreshes)."
+
     # Execute active exit rules engine during live trading hours
     if market_active:
         process_active_trade_exits(
@@ -3402,13 +3633,14 @@ if 'access_token' in st.session_state:
             horizontal=True
         )
 
-        t_hb2, t_combo, t_early, t_main, t_vol, t_dc, t_gsheet_log, t_log = st.tabs([
+        t_hb2, t_combo, t_early, t_main, t_vol, t_dc, t_pwh, t_gsheet_log, t_log = st.tabs([
             f"{HAPPY_BREAKOUT2_EMOJI} Happy Breakout 2.0 ({hb2_count})",
             f"🚀 Happy Breakout ({combo_count})",
             f"🚩 Early Watchlist ({early_count})",
             f"📊 Market ({len(df_display)})",
             f"🔥 Volume ({vol_count})",
             f"📈 Donchian 15m ({dc_count})",
+            f"{PWH_EMOJI} PWH Break ({pwh_count})",
             f"📋 GSheet Alert_Log ({sheet_log_count})",
             f"📜 Live History ({history_count})"
         ])
@@ -3502,6 +3734,29 @@ if 'access_token' in st.session_state:
             st.subheader("📈 Donchian 15m Upper Breakouts")
             df_dc_filtered = df_display[df_display['DC 15m'].astype(str).str.contains("🚀", na=False)] if 'DC 15m' in df_display.columns else pd.DataFrame()
             display_data(df_dc_filtered)
+
+        with t_pwh:
+            st.subheader(f"{PWH_EMOJI} PWH Break — HAPPY SF stocks trading above their Previous Week High")
+            if not pwh_scan_on:
+                st.info("PWH Break scan is switched OFF in the sidebar.")
+            else:
+                st.caption(f"{pwh_count} of {pwh_sf_total} HAPPY SF stocks are above PWH. " + (pwh_note or "")
+                           + (f" Telegram: {'ON' if st.session_state.get('pwh_tg_enabled', PWH_TG_DEFAULT_ON) else 'OFF'}"
+                              " (one message per stock per day)."))
+                if df_pwh.empty:
+                    st.info("No HAPPY SF stock is above its Previous Week High right now.")
+                else:
+                    st.dataframe(
+                        df_pwh,
+                        column_config={
+                            "LTP": st.column_config.NumberColumn("LTP", format="₹%.2f"),
+                            "PWH": st.column_config.NumberColumn("PWH", format="₹%.2f"),
+                            "% Above PWH": st.column_config.NumberColumn("% Above PWH", format="%.2f%%"),
+                            "Change %": st.column_config.NumberColumn("Change %", format="%.2f%%"),
+                            "Chart": st.column_config.LinkColumn("Chart", display_text="Open TV ↗"),
+                        },
+                        hide_index=True, use_container_width=True
+                    )
 
         with t_gsheet_log:
             st.subheader("📋 Historical Google Sheets Alert Log")
@@ -3628,6 +3883,7 @@ if 'access_token' in st.session_state:
             "📊 Market (filtered)": _uniq(df_display["Symbol"].tolist()),
             "🔥 Volume": _vol_syms,
             "📈 Donchian 15m": _dc_syms,
+            f"{PWH_EMOJI} PWH Break": (_uniq(df_pwh["Symbol"].tolist()) if not df_pwh.empty else []),
             "📋 GSheet Alert_Log": _gs_syms,
             "🎯 Active Trades": _uniq(list(_active_now.keys())),
             "📅 Today's Triggered": _uniq([e.get("Symbol", "") for e in _today_entries]),
