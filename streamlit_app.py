@@ -74,6 +74,10 @@ IST = pytz.timezone('Asia/Kolkata')
 # is still cut off on your screen, raise it on a bigger screen / with browser zoom at 80-90%).
 FOCUS_HEIGHT = 580                    # starting chart height (px) in Focus mode
 # ================================================================
+# V13 — FIX: the "Daily VO %" shown in the HAPPY HAPPY tab (and its Telegram data) was 100x too small (the Google Sheet stores it as a
+#       fraction, 4.04 = 404%). It is now calculated in the app from the daily candles + today's live volume with the same
+#       calculate_volume_oscillator(1, 20) formula as the rest of the app and the Kite / TradingView "Volume Osc 1 20".
+#       Daily candles are now fetched once per stock per DAY (120 days of history, one call each) instead of once per week.
 # V12 — the V11 "PWH Break" alert/tab is renamed "HAPPY HAPPY" everywhere (sidebar toggles, dashboard tab, toasts, Telegram,
 #       chart page list), and its Telegram message now mirrors the HAPPY SF alert exactly:
 #            HAPPY HAPPY: SYMBOL
@@ -929,22 +933,31 @@ def _prev_week_high_from_candles(hist, today_date):
     return weekly[max(weekly)] if weekly else 0.0
 
 def _fetch_pwh_one(kite_inst, token):
+    """One historical call (about 120 days of daily candles) -> {"v": previous-week high, "vols": completed-day volumes}.
+    V13: the completed-day volumes feed the Daily VO (1,20) calculation (same EMA formula as the dashboard and the Kite chart)."""
     try:
         today = datetime.now(IST).date()
-        hist = kite_inst.historical_data(token, today - timedelta(days=30), today, "day")
+        hist = kite_inst.historical_data(token, today - timedelta(days=120), today, "day")
         v = _prev_week_high_from_candles(hist, today)
+        vols = []
+        for c in hist or []:
+            d = c.get("date")
+            d = d.date() if hasattr(d, "date") else d
+            if d is not None and d < today and c.get("volume") is not None:
+                vols.append(float(c["volume"]))
         time.sleep(1.0)            # three workers x one call per second = about 3 historical calls per second (Kite limit)
-        return v if v > 0 else 0.0
+        return {"v": v if v > 0 else 0.0, "vols": vols}
     except Exception:
         time.sleep(1.0)
-        return 0.0
+        return {"v": 0.0, "vols": []}
 
 def get_pwh_map(access_token, api_key, token_by_sym):
-    """{symbol: PWH}. Kept in session_state for the whole week; only symbols not fetched yet (or failed more than
-    10 minutes ago) are downloaded, at most PWH_FETCH_PER_RUN per refresh."""
-    monday = (datetime.now(IST).date() - timedelta(days=datetime.now(IST).date().weekday())).isoformat()
-    if st.session_state.get("pwh_week") != monday:
-        st.session_state["pwh_week"] = monday
+    """({symbol: PWH}, {symbol: completed-day volumes}). Kept in session_state for the day (V13: per day, because the
+    volume history changes daily); only symbols not fetched yet (or failed more than 10 minutes ago) are downloaded,
+    at most PWH_FETCH_PER_RUN per refresh."""
+    day_key = datetime.now(IST).date().isoformat()
+    if st.session_state.get("pwh_week") != day_key:
+        st.session_state["pwh_week"] = day_key
         st.session_state["pwh_cache"] = {}
     cache = st.session_state["pwh_cache"]
     now_ts = time.time()
@@ -957,10 +970,12 @@ def get_pwh_map(access_token, api_key, token_by_sym):
             futs = {s: ex.submit(_fetch_pwh_one, k, token_by_sym[s]) for s in need}
             for s, f in futs.items():
                 try:
-                    cache[s] = {"v": float(f.result()), "ts": time.time()}
+                    r = f.result()
+                    cache[s] = {"v": float(r["v"]), "vols": r["vols"], "ts": time.time()}
                 except Exception:
-                    cache[s] = {"v": 0.0, "ts": time.time()}
-    return {s: cache[s]["v"] for s in token_by_sym if s in cache and cache[s]["v"] > 0}
+                    cache[s] = {"v": 0.0, "vols": [], "ts": time.time()}
+    ok = [s for s in token_by_sym if s in cache and cache[s]["v"] > 0]
+    return {s: cache[s]["v"] for s in ok}, {s: cache[s].get("vols", []) for s in ok}
 
 def _clean_sheet_symbol(raw):
     t = str(raw).strip()
@@ -3490,7 +3505,7 @@ if 'access_token' in st.session_state:
             def _pq(sym_c):
                 return full_quotes.get(f"NSE:{sym_c}") or pwh_quotes.get(f"NSE:{sym_c}")
             token_by_sym = {x: _pq(x)["instrument_token"] for x in sf_info if _pq(x) and _pq(x).get("instrument_token")}
-            pwh_map = get_pwh_map(st.session_state.access_token, API_KEY, token_by_sym)
+            pwh_map, pwh_vols = get_pwh_map(st.session_state.access_token, API_KEY, token_by_sym)
             pwh_checked = len(pwh_map)
             _today_done = {e.get("Symbol") for e in load_todays_triggers().get("entries", []) if e.get("Type") in (PWH_ALERT_TYPE, "PWH Break")}   # V12: stocks already alerted today under the old name count as done
             _rows = []
@@ -3508,14 +3523,25 @@ if 'access_token' in st.session_state:
                     volm_txt = format_volume_multiple(vol_live / avg_v)
                 else:
                     volm_txt = str(sf_info[sym_c]["volm"])
-                vo_v = sf_info[sym_c]["vo"]
+                # V13: Daily VO (1,20) is calculated here with the app's own calculate_volume_oscillator() — completed daily
+                # volumes + today's LIVE volume — the same value the Kite / TradingView "Volume Osc 1 20" shows. (V11/V12 read the
+                # sheet's cell, which is stored as a fraction — 4.04 for 404% — and showed it 100x too small.)
+                vo_txt = "N/A"
                 try:
-                    vo_f = float(str(vo_v).replace('%', '').replace(',', '').strip())
-                    if abs(vo_f) <= 1.0 and vo_f != 0 and '%' not in str(vo_v):
-                        vo_f *= 100.0
-                    vo_txt = f"{vo_f:.2f}%"
+                    _vv = list(pwh_vols.get(sym_c) or [])
+                    if vol_live is not None and len(_vv) >= 19:
+                        _vo = calculate_volume_oscillator(pd.DataFrame({"volume": _vv + [float(vol_live)]}), short_len=1, long_len=20)
+                        vo_txt = f"{_vo:.2f}%"
                 except Exception:
-                    vo_txt = str(vo_v)
+                    vo_txt = "N/A"
+                if vo_txt == "N/A":      # fallback: the sheet's value (a fraction unless the text already has a % sign)
+                    vo_v = sf_info[sym_c]["vo"]
+                    try:
+                        _raw = str(vo_v).strip()
+                        _f = float(_raw.replace('%', '').replace(',', '').strip())
+                        vo_txt = f"{_f:.2f}%" if '%' in _raw else f"{_f * 100.0:.2f}%"
+                    except Exception:
+                        vo_txt = str(vo_v)
                 tv_u = f"https://in.tradingview.com/chart/?symbol=NSE:{sym_c}"
                 _rows.append({
                     "Symbol": sym_c, "LTP": ltp, "PWH": pwh, "% Above PWH": round(above, 2),
