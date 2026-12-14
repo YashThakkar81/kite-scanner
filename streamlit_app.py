@@ -1382,7 +1382,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
 
   var state = { symbol: DATA.symbol, tf: DATA.tf, prevClose: DATA.prevClose || 0, base: [], candles: [], htf: [], spacing: 0, gap: null };
   var chart = null, candleS = null, volS = null, volMaS = null, chart2 = null;
-  var SER = {}, touched = {}, MK = [], PLS = [], DR = { fills: [], boxes: [], shade: null };
+  var SER = {}, touched = {}, MK = [], PLS = [], DR = { fills: [], boxes: [], shade: null, ext: [] };
   var CT = null, pane2 = { kind: null, series: [], lines: [] }, syncing = false, applyTimer = null;
   var modErrs = [], noTrack = true, ovErr = '', dirty = false, snapSaved = '', viewTimer = null, openIds = {};
   var memStore = {};
@@ -1475,6 +1475,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     { id: 'lux', name: '5. Lux Trendlines', f: [
       ['len', 'Pivot Length', 'i', 14, 1, 200, 1], ['mult', 'ATR Multiplier', 'f', 1.0, 0.1, 20, 0.1],
       ['showSig', 'Show B / S Breakout Markers', 'b', true],
+      ['extend', 'Extend Trendlines to the Right', 'b', true],
       ['showUp', 'Show Up (Resistance) Trendline', 'b', true], ['upCol', 'Up Trendline Color', 'c', '#12A79D'],
       ['showDn', 'Show Down (Support) Trendline', 'b', true], ['dnCol', 'Down Trendline Color', 'c', '#F23645'],
       ['op', 'Opacity %', 'o', 100], ['width', 'Line Thickness', 'w', 1], ['style', 'Line Style', 's', 'Dashed']
@@ -2074,6 +2075,11 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     var L = X.lux, n = X.n;
     if (P.showUp && L.up) rawSer('luxU', [{ i: L.up.x1, v: L.up.y1 }, { i: n - 1, v: L.u[n - 1] }], P.upCol, P.op, P.width, P.style);
     if (P.showDn && L.lo) rawSer('luxL', [{ i: L.lo.x1, v: L.lo.y1 }, { i: n - 1, v: L.l[n - 1] }], P.dnCol, P.op, P.width, P.style);
+    DR.ext = DR.ext || [];   // 'Extend Trendlines to the Right': the same line continued to the right edge of the chart (drawn on the overlay canvas)
+    if (P.extend) {
+      if (P.showUp && L.up) DR.ext.push({ x1: L.up.x1, y1: L.up.y1, pb: L.up.pb, col: rgba(P.upCol, P.op), w: P.width, dash: P.style });
+      if (P.showDn && L.lo) DR.ext.push({ x1: L.lo.x1, y1: L.lo.y1, pb: L.lo.pb, col: rgba(P.dnCol, P.op), w: P.width, dash: P.style });
+    }
     if (P.showSig) {
       for (var i = 0; i < n; i++) {
         if (L.buy[i]) mark(i, 'belowBar', 'arrowUp', '#12A79D', 'B', 0.8);
@@ -2296,7 +2302,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
       chart.applyOptions({ timeScale: { rightOffset: S.chart.rightOff, timeVisible: !CT_isDaily() } });
       CT = makeCtx();
       CT.lux = luxCalc(CT);
-      touched = {}; MK = []; DR = { fills: [], boxes: [], shade: null };
+      touched = {}; MK = []; DR = { fills: [], boxes: [], shade: null, ext: [] };
       clearPriceLines();
       $('tbl').style.display = 'none';
       ['vol', 'ema', 'bb', 'sr', 'lux', 'pivots', 'dc', 'fractals', 'dash', 'yash', 'signals', 'pro', 'smc'].forEach(function (id) {
@@ -2390,6 +2396,17 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
         g.strokeStyle = b.border; g.lineWidth = 1; g.setLineDash(DASH[b.dash] || []);
         g.strokeRect(xl, yt, xr - xl, yb - yt); g.setLineDash([]);
       });
+
+      // Lux trendlines extended to the right edge (from the last bar, same slope per bar)
+      var iEnd = ts.coordinateToLogical(pw);
+      if (iEnd !== null && iEnd > n - 1) {
+        (DR.ext || []).forEach(function (e) {
+          var xa = X(n - 1), ya = Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = Y(e.y1 + e.pb * (iEnd - e.x1));
+          if (xa === null || ya === null || yb2 === null) return;
+          g.strokeStyle = e.col; g.lineWidth = e.w; g.setLineDash(DASH[e.dash] || []);
+          g.beginPath(); g.moveTo(xa, ya); g.lineTo(pw, yb2); g.stroke(); g.setLineDash([]);
+        });
+      }
       g.restore();
       ovErr = '';
     } catch (err) {
