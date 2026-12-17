@@ -1459,6 +1459,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
       ['showUp', 'Show Upper Band', 'b', true], ['upCol', 'Upper Band Color', 'c', '#F23645'],
       ['showLo', 'Show Lower Band', 'b', true], ['loCol', 'Lower Band Color', 'c', '#089981'],
       ['fillOn', 'Show Background Fill (needs Upper + Lower)', 'b', true], ['fillCol', 'Background Fill Color', 'c', '#2196F3'], ['fillOp', 'Background Fill Opacity %', 'o', 7],
+      ['extend', 'Extend Lines to the Right', 'b', true],
       ['op', 'Line Opacity %', 'o', 100], ['width', 'Line Thickness', 'w', 1], ['style', 'Line Style', 's', 'Solid']
     ] },
     { id: 'sr', name: '3. Dynamic Support & Resistance', f: [
@@ -1494,6 +1495,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
       ['showLo', 'Show Lower Channel', 'b', true], ['loCol', 'Lower Channel Color', 'c', '#2962FF'],
       ['showMid', 'Show Middle (Basis)', 'b', true], ['midCol', 'Middle (Basis) Color', 'c', '#FF9800'],
       ['fillOn', 'Show Background Fill (needs Upper + Lower)', 'b', true], ['fillCol', 'Background Fill Color', 'c', '#2196F3'], ['fillOp', 'Background Fill Opacity %', 'o', 10],
+      ['extend', 'Extend Lines to the Right', 'b', true],
       ['op', 'Line Opacity %', 'o', 100], ['width', 'Line Thickness', 'w', 1], ['style', 'Line Style', 's', 'Solid']
     ] },
     { id: 'fractals', name: '8. Williams Fractals', f: [
@@ -2051,6 +2053,14 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     }
   };
 
+  function extFlat(arr, col, P) {         // 'Extend Lines to the Right': last value continued flat to the right edge (overlay canvas)
+    var k, v = null;
+    for (k = arr.length - 1; k >= 0; k--) { if (!isNa(arr[k])) { v = arr[k]; break; } }
+    if (v === null) return;
+    DR.ext = DR.ext || [];
+    DR.ext.push({ flat: true, v: v, col: rgba(col, P.op), w: P.width, dash: P.style });
+  }
+
   MODS.bb = function (X, P) {             // 2. Bollinger Bands
     var src = srcOf(X, P.src), basis = sma(src, P.len), sd = stdev(src, P.len), up = [], lo = [], i;
     for (i = 0; i < X.n; i++) {
@@ -2062,6 +2072,11 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     if (P.showUp) lineSer('bbU', up, P.upCol, P.op, P.width, P.style);
     if (P.showLo) lineSer('bbL', lo, P.loCol, P.op, P.width, P.style);
     if (P.fillOn && P.showUp && P.showLo) DR.fills.push({ a: up, b: lo, col: rgba(P.fillCol, P.fillOp) });
+    if (P.extend) {
+      if (P.showBasis) extFlat(basis, P.basisCol, P);
+      if (P.showUp) extFlat(up, P.upCol, P);
+      if (P.showLo) extFlat(lo, P.loCol, P);
+    }
   };
 
   MODS.sr = function (X, P) {             // 3. Dynamic S/R (highest high / lowest low of the lookback) - price lines
@@ -2116,6 +2131,11 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     if (P.showLo) lineSer('dcL', lo, P.loCol, P.op, P.width, P.style);
     if (P.showMid) lineSer('dcM', mid, P.midCol, P.op, P.width, P.style);
     if (P.fillOn && P.showUp && P.showLo) DR.fills.push({ a: up, b: lo, col: rgba(P.fillCol, P.fillOp) });
+    if (P.extend) {
+      if (P.showUp) extFlat(up, P.upCol, P);
+      if (P.showLo) extFlat(lo, P.loCol, P);
+      if (P.showMid) extFlat(mid, P.midCol, P);
+    }
   };
 
   MODS.fractals = function (X, P) {       // 8. Williams Fractals (marker sits on the pivot bar, like offset=-bars)
@@ -2397,11 +2417,11 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
         g.strokeRect(xl, yt, xr - xl, yb - yt); g.setLineDash([]);
       });
 
-      // Lux trendlines extended to the right edge (from the last bar, same slope per bar)
+      // Lux trendlines (sloped) and BB / DC lines (flat) extended to the right edge, from the last bar
       var iEnd = ts.coordinateToLogical(pw);
       if (iEnd !== null && iEnd > n - 1) {
         (DR.ext || []).forEach(function (e) {
-          var xa = X(n - 1), ya = Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = Y(e.y1 + e.pb * (iEnd - e.x1));
+          var xa = X(n - 1), ya = e.flat ? Y(e.v) : Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = e.flat ? ya : Y(e.y1 + e.pb * (iEnd - e.x1));
           if (xa === null || ya === null || yb2 === null) return;
           g.strokeStyle = e.col; g.lineWidth = e.w; g.setLineDash(DASH[e.dash] || []);
           g.beginPath(); g.moveTo(xa, ya); g.lineTo(pw, yb2); g.stroke(); g.setLineDash([]);
