@@ -1459,7 +1459,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
       ['showUp', 'Show Upper Band', 'b', true], ['upCol', 'Upper Band Color', 'c', '#F23645'],
       ['showLo', 'Show Lower Band', 'b', true], ['loCol', 'Lower Band Color', 'c', '#089981'],
       ['fillOn', 'Show Background Fill (needs Upper + Lower)', 'b', true], ['fillCol', 'Background Fill Color', 'c', '#2196F3'], ['fillOp', 'Background Fill Opacity %', 'o', 7],
-      ['extend', 'Extend Lines to the Right', 'b', true],
+      ['extend', 'Extend Lines to the Right', 'b', true], ['extBars', 'Extend Bars (0 = to the right edge)', 'i', 0, 0, 500, 1],
       ['op', 'Line Opacity %', 'o', 100], ['width', 'Line Thickness', 'w', 1], ['style', 'Line Style', 's', 'Solid']
     ] },
     { id: 'sr', name: '3. Dynamic Support & Resistance', f: [
@@ -1495,7 +1495,7 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
       ['showLo', 'Show Lower Channel', 'b', true], ['loCol', 'Lower Channel Color', 'c', '#2962FF'],
       ['showMid', 'Show Middle (Basis)', 'b', true], ['midCol', 'Middle (Basis) Color', 'c', '#FF9800'],
       ['fillOn', 'Show Background Fill (needs Upper + Lower)', 'b', true], ['fillCol', 'Background Fill Color', 'c', '#2196F3'], ['fillOp', 'Background Fill Opacity %', 'o', 10],
-      ['extend', 'Extend Lines to the Right', 'b', true],
+      ['extend', 'Extend Lines to the Right', 'b', true], ['extBars', 'Extend Bars (0 = to the right edge)', 'i', 0, 0, 500, 1],
       ['op', 'Line Opacity %', 'o', 100], ['width', 'Line Thickness', 'w', 1], ['style', 'Line Style', 's', 'Solid']
     ] },
     { id: 'fractals', name: '8. Williams Fractals', f: [
@@ -2053,12 +2053,13 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
     }
   };
 
-  function extFlat(arr, col, P) {         // 'Extend Lines to the Right': last value continued flat to the right edge (overlay canvas)
-    var k, v = null;
+  function extFlat(arr, col, P) {         // 'Extend Lines to the Right': like the Kite chart, the last segment's slope is continued to the right
+    var k, v = null, pb = 0;
     for (k = arr.length - 1; k >= 0; k--) { if (!isNa(arr[k])) { v = arr[k]; break; } }
     if (v === null) return;
+    if (k > 0 && !isNa(arr[k - 1])) pb = v - arr[k - 1];     // slope per bar of the last segment (flat stays flat)
     DR.ext = DR.ext || [];
-    DR.ext.push({ flat: true, v: v, col: rgba(col, P.op), w: P.width, dash: P.style });
+    DR.ext.push({ x1: k, y1: v, pb: pb, nb: P.extBars || 0, col: rgba(col, P.op), w: P.width, dash: P.style });
   }
 
   MODS.bb = function (X, P) {             // 2. Bollinger Bands
@@ -2417,14 +2418,16 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
         g.strokeRect(xl, yt, xr - xl, yb - yt); g.setLineDash([]);
       });
 
-      // Lux trendlines (sloped) and BB / DC lines (flat) extended to the right edge, from the last bar
+      // Lux trendlines and BB / DC lines (last-segment slope) extended to the right edge, from the last bar
       var iEnd = ts.coordinateToLogical(pw);
       if (iEnd !== null && iEnd > n - 1) {
         (DR.ext || []).forEach(function (e) {
-          var xa = X(n - 1), ya = e.flat ? Y(e.v) : Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = e.flat ? ya : Y(e.y1 + e.pb * (iEnd - e.x1));
-          if (xa === null || ya === null || yb2 === null) return;
+          var ie = (e.nb > 0) ? Math.min(iEnd, n - 1 + e.nb) : iEnd;
+          var xa = X(n - 1), ya = Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = Y(e.y1 + e.pb * (ie - e.x1));
+          var xe = (ie === iEnd) ? pw : X(ie);
+          if (xa === null || ya === null || yb2 === null || xe === null) return;
           g.strokeStyle = e.col; g.lineWidth = e.w; g.setLineDash(DASH[e.dash] || []);
-          g.beginPath(); g.moveTo(xa, ya); g.lineTo(pw, yb2); g.stroke(); g.setLineDash([]);
+          g.beginPath(); g.moveTo(xa, ya); g.lineTo(xe, yb2); g.stroke(); g.setLineDash([]);
         });
       }
       g.restore();
