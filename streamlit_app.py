@@ -2103,4 +2103,1907 @@ LIVE_CHART_HTML = r"""<!DOCTYPE html>
   MODS.pivots = function (X, P) {         // 6. Traditional Pivot Points
     var pv = prevSeries(X, P.tf), lv = levelLines(X, pv), o = { brk: pv.brk, far: true };
     if (P.onlyCur) Object.keys(lv).forEach(function (k) { lv[k] = onlyCurrent(lv[k], X, P.tf); });
-    if (P.showP) lineSer('pvP'
+    if (P.showP) lineSer('pvP', lv.pp, P.pCol, P.op, P.width, P.style, o);
+    ['r1', 'r2', 'r3'].forEach(function (k) { if (P['show' + k.toUpperCase()]) lineSer('pv' + k, lv[k], P.rCol, P.op, P.width, P.style, o); });
+    ['s1', 's2', 's3'].forEach(function (k) { if (P['show' + k.toUpperCase()]) lineSer('pv' + k, lv[k], P.sCol, P.op, P.width, P.style, o); });
+  };
+
+  MODS.dc = function (X, P) {             // 7. Donchian Channels
+    var up = rollMax(X.H, P.len, true), lo = rollMax(X.L, P.len, false), mid = [], i;
+    for (i = 0; i < X.n; i++) mid.push(isNa(up[i]) ? null : (up[i] + lo[i]) / 2);
+    up = shiftBy(up, P.offset); lo = shiftBy(lo, P.offset); mid = shiftBy(mid, P.offset);
+    if (P.showUp) lineSer('dcU', up, P.upCol, P.op, P.width, P.style);
+    if (P.showLo) lineSer('dcL', lo, P.loCol, P.op, P.width, P.style);
+    if (P.showMid) lineSer('dcM', mid, P.midCol, P.op, P.width, P.style);
+    if (P.fillOn && P.showUp && P.showLo) DR.fills.push({ a: up, b: lo, col: rgba(P.fillCol, P.fillOp) });
+  };
+
+  MODS.fractals = function (X, P) {       // 8. Williams Fractals (marker sits on the pivot bar, like offset=-bars)
+    var ph = pivotsOf(X.H, P.bars, P.bars, true), pl = pivotsOf(X.L, P.bars, P.bars, false), i;
+    var us = SHAPES[P.upShape] || 'arrowUp', ds = SHAPES[P.dnShape] || 'arrowDown';
+    for (i = 0; i < X.n; i++) {
+      if (P.showUp && ph[i] !== null) mark(i - P.bars, 'aboveBar', us, P.upCol, '', P.size);
+      if (P.showDn && pl[i] !== null) mark(i - P.bars, 'belowBar', ds, P.dnCol, '', P.size);
+    }
+  };
+
+  MODS.dash = function (X, P) {           // 9. Dashboard & Trend Meter
+    var n = X.n, bp = [], up = [], score = [], i, k, s;
+    for (i = 0; i < n; i++) bp.push(Math.round((X.C[i] - X.L[i]) / Math.max(X.H[i] - X.L[i], 1) * 100));
+    for (i = 0; i < n; i++) {
+      s = 0;
+      if (i > P.lookback) for (k = 0; k < P.lookback; k++) if (bp[i - k] >= 50) s++;
+      score.push(s); up.push(s >= P.thr);
+    }
+    DR.shade = { arr: up, col: rgba(P.bgCol, P.bgOp) };
+    var tb = $('tbl');
+    if (P.showTbl && n) {
+      var b = bp[n - 1], sc = score[n - 1];
+      tb.innerHTML =
+        '<tr><td style="background:#787b86">Live Buy %</td><td style="background:' + (b >= 50 ? '#089981' : '#F23645') + '">' + b + '%</td></tr>' +
+        '<tr><td style="background:#787b86">Trend</td><td style="background:' + (up[n - 1] ? '#089981' : '#FF9800') + '">' + sc + '/' + P.lookback + '</td></tr>';
+      tb.style.display = 'table';
+    } else tb.style.display = 'none';
+  };
+
+  MODS.yash = function (X, P) {           // 10. Yash Edge - CPR + dual-line R1-R3 / S1-S3 zones (current day only by default)
+    if (P.limit && X.dailyTf) return;
+    var g = state.tf === 'D' ? 'W' : ((state.tf === 'W' || state.tf === 'M') ? 'M' : 'D');
+    var pv = prevSeries(X, g), n = X.n, o = { brk: pv.brk, far: true };
+    var cpr = [], z = { r1t: [], r1b: [], r2t: [], r2b: [], r3t: [], r3b: [], s1t: [], s1b: [], s2t: [], s2b: [], s3t: [], s3b: [] };
+    var i, h, l, c, p, rg, hz, lv;
+    for (i = 0; i < n; i++) {
+      h = pv.h[i]; l = pv.l[i]; c = pv.c[i];
+      if (isNa(h)) { cpr.push(null); Object.keys(z).forEach(function (k) { z[k].push(null); }); continue; }
+      p = (h + l + c) / 3; rg = h - l; hz = rg * P.zw * 0.5;
+      cpr.push(p);
+      lv = { r1: 2 * p - l, r2: p + rg, r3: h + 2 * (p - l), s1: 2 * p - h, s2: p - rg, s3: l - 2 * (h - p) };
+      ['r1', 'r2', 'r3', 's1', 's2', 's3'].forEach(function (k) { z[k + 't'].push(lv[k] + hz); z[k + 'b'].push(lv[k] - hz); });
+    }
+    if (P.onlyCur) {
+      cpr = onlyCurrent(cpr, X, g);
+      Object.keys(z).forEach(function (k) { z[k] = onlyCurrent(z[k], X, g); });
+    }
+    if (P.showCpr) lineSer('yCpr', cpr, P.cprCol, P.op, 2, 'Dotted', o);
+    ['r1', 'r2', 'r3', 's1', 's2', 's3'].forEach(function (k) {
+      if (!P[k]) return;
+      var col = k.charAt(0) === 'r' ? P.resCol : P.supCol;
+      lineSer('y' + k + 't', z[k + 't'], col, P.op, P.width, P.style, o);
+      lineSer('y' + k + 'b', z[k + 'b'], col, P.op, P.width, P.style, o);
+    });
+  };
+
+  function vwapOf(X) {                    // daily VWAP, resets every IST date (each bar on D / W / M)
+    var o = [], pv = 0, vv = 0, day = null, i, tp;
+    for (i = 0; i < X.n; i++) {
+      if (X.D[i] !== day || X.dailyTf) { day = X.D[i]; pv = 0; vv = 0; }
+      tp = (X.H[i] + X.L[i] + X.C[i]) / 3;
+      pv += tp * X.V[i]; vv += X.V[i];
+      o.push(vv > 0 ? pv / vv : tp);
+    }
+    return o;
+  }
+
+  MODS.signals = function (X, P) {        // 11. Smart Confluence Buy / Sell Signals
+    var fast = ema(X.C, S.ema.len1), slow = ema(X.C, S.ema.len3);
+    var sar = sarSeries(X.H, X.L, X.C, P.sarStart, P.sarInc, P.sarMax);
+    var vma = sma(X.V, S.vol.maLen), i, vf, buy, sell, above, below;
+    for (i = 0; i < X.n; i++) {
+      vf = !isNa(vma[i]) && X.V[i] > vma[i];
+      above = !isNa(sar[i]) && X.C[i] > sar[i];
+      below = !isNa(sar[i]) && X.C[i] < sar[i];
+      if (P.mode === 'EMA Crossover Only') {
+        buy = crossUp(fast, slow, i); sell = crossDn(fast, slow, i);
+      } else if (P.mode === 'Lux Breakout + Vol') {
+        buy = X.lux.buy[i] && vf; sell = X.lux.sell[i] && vf;
+      } else {
+        buy = (crossUp(fast, slow, i) || (crossUp(X.C, fast, i) && above)) && vf;
+        sell = (crossDn(fast, slow, i) || (crossDn(X.C, fast, i) && below)) && vf;
+      }
+      if (P.showBuy && buy) mark(i, 'belowBar', 'arrowUp', P.buyCol, 'B', 1.2);
+      if (P.showSell && sell) mark(i, 'aboveBar', 'arrowDown', P.sellCol, 'S', 1.2);
+    }
+  };
+
+  MODS.pro = function (X, P) {            // 12. Pro Filtering & Risk Management
+    var n = X.n, vw = vwapOf(X), i;
+    if (P.showVWAP) lineSer('vwap', vw, P.vwapCol, P.vwapOp, P.vwapW, P.vwapStyle);
+    var vma = sma(X.V, P.rvolLen), adx = adxOf(X, P.adxLen), atr = atrOf(X, P.atrLen);
+    var conf = [], entry = null, sl = null, tp = null, slA = [], tpA = [], rv, trending, hiVol;
+    for (i = 0; i < n; i++) {
+      rv = isNa(vma[i]) || vma[i] === 0 ? null : X.V[i] / vma[i];
+      trending = !P.useADX || (!isNa(adx[i]) && adx[i] >= P.adxMin);
+      hiVol = !P.useRVOL || (rv !== null && rv >= P.rvolMin);
+      conf.push(X.lux.buy[i] && X.C[i] > vw[i] && trending && hiVol);
+      if (conf[i] && !isNa(atr[i])) { entry = X.C[i]; sl = X.C[i] - atr[i] * P.slMult; tp = X.C[i] + atr[i] * P.tpMult; }
+      if (entry !== null) { if (X.L[i] <= sl || X.H[i] >= tp) { entry = null; sl = null; tp = null; } }
+      slA.push(sl); tpA.push(tp);
+      if (P.showSB && conf[i]) mark(i, 'belowBar', 'arrowUp', P.sbCol, 'SB', 1.6);
+    }
+    if (P.showSLTP) {
+      var bs = [], bt = [];
+      for (i = 0; i < n; i++) {
+        bs.push(slA[i] !== null && (i === 0 || slA[i - 1] === null || slA[i - 1] !== slA[i]));
+        bt.push(tpA[i] !== null && (i === 0 || tpA[i - 1] === null || tpA[i - 1] !== tpA[i]));
+      }
+      lineSer('slL', slA, P.slCol, P.sltpOp, P.sltpW, P.sltpStyle, { brk: bs });
+      lineSer('tpL', tpA, P.tpCol, P.sltpOp, P.sltpW, P.sltpStyle, { brk: bt });
+    }
+  };
+
+  MODS.smc = function (X, P) {            // 13. LuxAlgo Smart Money Concepts + HTF highs / lows
+    var n = X.n, ph = pivotsOf(X.H, P.len, P.len, true), pl = pivotsOf(X.L, P.len, P.len, false);
+    var lastPh = [], lastPl = [], cph = null, cpl = null, i, obs = [], fvgs = [], gap;
+    for (i = 0; i < n; i++) {
+      if (ph[i] !== null) cph = ph[i];
+      if (pl[i] !== null) cpl = pl[i];
+      lastPh.push(cph); lastPl.push(cpl);
+    }
+    for (i = 0; i < n; i++) {
+      if (P.showStruct) {
+        if (crossUp(X.C, lastPh, i)) mark(i, 'belowBar', 'arrowUp', P.bullCol, 'BOS', 1);
+        if (crossDn(X.C, lastPl, i)) mark(i, 'aboveBar', 'arrowDown', P.bearCol, 'CHoCH', 1);
+      }
+      if (P.showOB && crossUp(X.C, lastPh, i) && i - P.len >= 0) {
+        obs.push({ l: i - P.len, r: i + 10, t: X.H[i - P.len], b: X.L[i - P.len], fill: rgba(P.bullCol, P.obOp), border: rgba(P.bullCol, 100), dash: 'Solid' });
+      }
+      if (P.showFVG && i >= 2 && X.L[i] > X.H[i - 2]) {
+        gap = (X.L[i] - X.H[i - 2]) / X.H[i - 2] * 100;
+        if (gap >= P.fvgThr) fvgs.push({ l: i - 2, r: i + 5, t: X.L[i], b: X.H[i - 2], fill: rgba(P.fvgCol, P.fvgOp), border: rgba(P.fvgCol, 100), dash: 'Dashed' });
+      }
+    }
+    obs.slice(-P.maxBoxes).concat(fvgs.slice(-P.maxBoxes)).forEach(function (b) { DR.boxes.push(b); });
+
+    var d = prevOfLast(X, 'D'), w = prevOfLast(X, 'W'), m = prevOfLast(X, 'M');
+    function add(on, per, key, name, col) {
+      if (!on || !per) return;
+      priceLine(per[key], name, col, P.hlOp, P.hlW, P.hlStyle);
+    }
+    add(P.pdh, d, 'h', 'PDH', P.pdhCol); add(P.pdl, d, 'l', 'PDL', P.pdlCol);
+    add(P.pwh, w, 'h', 'PWH', P.pwhCol); add(P.pwl, w, 'l', 'PWL', P.pwlCol);
+    add(P.pmh, m, 'h', 'PMH', P.pmhCol); add(P.pml, m, 'l', 'PML', P.pmlCol);
+  };
+
+  // ================================================================
+  // APPLY EVERYTHING
+  // ================================================================
+  function cp(i) {
+    var c = state.candles[i], p = { time: c[0], open: c[1], high: c[2], low: c[3], close: c[4] };
+    var col = CT && CT.hv ? CT.hv[i] : null;
+    if (col) { p.color = col.body; p.borderColor = col.edge; p.wickColor = col.edge; }
+    return p;
+  }
+  function vp(i) {
+    var c = state.candles[i];
+    return { time: c[0], value: c[5], color: rgba(c[4] >= c[1] ? S.chart.upCol : S.chart.dnCol, S.chart.volOp) };
+  }
+  function CT_isDaily() { return state.tf === 'D' || state.tf === 'W' || state.tf === 'M'; }
+
+  function applyVolMA() {
+    if (!volMaS) return;
+    var P = S.chart, n = state.candles.length, data = [], i;
+    volMaS.applyOptions({ color: rgba(P.volMaCol, 100), lineWidth: P.volMaW });
+    if (!P.showVol || !P.showVolMA || !n) { volMaS.setData([]); return; }
+    var ma = sma(state.candles.map(function (c) { return c[5]; }), P.volMaLen);
+    for (i = 0; i < n; i++) data.push(isNa(ma[i]) ? { time: state.candles[i][0] } : { time: state.candles[i][0], value: ma[i] });
+    volMaS.setData(data);
+  }
+
+  function applyAll() {
+    var n = state.candles.length;
+    if (!chart || !n) return;
+    var i;
+    modErrs = [];
+    try {
+      candleS.applyOptions({
+        upColor: S.chart.upCol, downColor: S.chart.dnCol, wickUpColor: S.chart.upCol, wickDownColor: S.chart.dnCol,
+        borderVisible: true, borderUpColor: S.chart.upCol, borderDownColor: S.chart.dnCol
+      });
+      chart.applyOptions({ timeScale: { rightOffset: S.chart.rightOff, timeVisible: !CT_isDaily() } });
+      CT = makeCtx();
+      CT.lux = luxCalc(CT);
+      touched = {}; MK = []; DR = { fills: [], boxes: [], shade: null, ext: [] };
+      clearPriceLines();
+      $('tbl').style.display = 'none';
+      ['vol', 'ema', 'bb', 'sr', 'lux', 'pivots', 'dc', 'fractals', 'dash', 'yash', 'signals', 'pro', 'smc'].forEach(function (id) {
+        if (!S[id].on) return;
+        try { MODS[id](CT, S[id]); } catch (e) { modErrs.push(id + ': ' + e.message); }
+      });
+      Object.keys(SER).forEach(function (k) {
+        if (!touched[k]) { try { chart.removeSeries(SER[k]); } catch (e) {} delete SER[k]; }
+      });
+
+      var cd = [], vd = [];
+      for (i = 0; i < n; i++) { cd.push(cp(i)); vd.push(vp(i)); }
+      candleS.setData(cd);
+      volS.setData(S.chart.showVol ? vd : []);
+      applyVolMA();
+
+      MK.sort(function (a, b) { return a.i - b.i; });
+      candleS.setMarkers(MK.filter(function (m) { return m.i >= 0 && m.i < n; }).map(function (m) {
+        return { time: CT.T[m.i], position: m.position, shape: m.shape, color: m.color, text: m.text, size: m.size };
+      }));
+      applyPane();
+    } catch (e2) {
+      modErrs.push('chart: ' + e2.message);
+    }
+    if (modErrs.length) setStatus('Indicator error (' + modErrs[0] + ')', 'err');
+    drawOv();
+  }
+
+  // ================================================================
+  // OVERLAY CANVAS (background fills, boxes, trend shading)
+  // ================================================================
+  function drawOv() {
+    try {
+      var cv = $('ov'), host = $('cwrap');
+      if (!cv || !host) return;
+      var w = host.clientWidth, h = host.clientHeight, dpr = window.devicePixelRatio || 1;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+      var g = cv.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, h);
+      if (!chart || !candleS || !state.candles.length || !CT) return;
+
+      var ts = chart.timeScale(), vr = ts.getVisibleLogicalRange();
+      if (!vr) return;
+      var n = state.candles.length, i0 = Math.max(0, Math.floor(vr.from) - 1), i1 = Math.min(n - 1, Math.ceil(vr.to) + 1);
+      var pw = w, ph = h;
+      try { pw = w - chart.priceScale('right').width(); ph = h - ts.height(); } catch (e) {}
+      g.save();
+      g.beginPath(); g.rect(0, 0, pw, ph); g.clip();
+
+      var X = function (i) { return ts.logicalToCoordinate(i); };
+      var Y = function (p) { return candleS.priceToCoordinate(p); };
+      var step = (i1 > i0) ? (X(i1) - X(i0)) / (i1 - i0) : 6;
+      var i, x, y, y2, seg;
+
+      if (DR.shade) {
+        g.fillStyle = DR.shade.col;
+        for (i = i0; i <= i1; i++) {
+          if (DR.shade.arr[i]) { x = X(i); if (x !== null) g.fillRect(x - step / 2, 0, step + 0.5, ph); }
+        }
+      }
+
+      DR.fills.forEach(function (f) {
+        g.fillStyle = f.col;
+        var j = i0;
+        while (j <= i1) {
+          while (j <= i1 && (isNa(f.a[j]) || isNa(f.b[j]))) j++;
+          if (j > i1) break;
+          seg = j;
+          while (j <= i1 && !isNa(f.a[j]) && !isNa(f.b[j])) j++;
+          var end = j - 1, k, ok = true, px = [], pa = [], pb = [];
+          for (k = seg; k <= end; k++) {
+            x = X(k); y = Y(f.a[k]); y2 = Y(f.b[k]);
+            if (x === null || y === null || y2 === null) { ok = false; break; }
+            px.push(x); pa.push(y); pb.push(y2);
+          }
+          if (!ok || px.length < 2) continue;
+          g.beginPath();
+          g.moveTo(px[0], pa[0]);
+          for (k = 1; k < px.length; k++) g.lineTo(px[k], pa[k]);
+          for (k = px.length - 1; k >= 0; k--) g.lineTo(px[k], pb[k]);
+          g.closePath(); g.fill();
+        }
+      });
+
+      DR.boxes.forEach(function (b) {
+        if (b.r < i0 || b.l > i1) return;
+        var xl = X(b.l), xr = X(b.r), yt = Y(b.t), yb = Y(b.b);
+        if (xl === null || xr === null || yt === null || yb === null) return;
+        g.fillStyle = b.fill; g.fillRect(xl, yt, xr - xl, yb - yt);
+        g.strokeStyle = b.border; g.lineWidth = 1; g.setLineDash(DASH[b.dash] || []);
+        g.strokeRect(xl, yt, xr - xl, yb - yt); g.setLineDash([]);
+      });
+
+      // Lux trendlines extended to the right edge (from the last bar, same slope per bar)
+      var iEnd = ts.coordinateToLogical(pw);
+      if (iEnd !== null && iEnd > n - 1) {
+        (DR.ext || []).forEach(function (e) {
+          var xa = X(n - 1), ya = Y(e.y1 + e.pb * (n - 1 - e.x1)), yb2 = Y(e.y1 + e.pb * (iEnd - e.x1));
+          if (xa === null || ya === null || yb2 === null) return;
+          g.strokeStyle = e.col; g.lineWidth = e.w; g.setLineDash(DASH[e.dash] || []);
+          g.beginPath(); g.moveTo(xa, ya); g.lineTo(pw, yb2); g.stroke(); g.setLineDash([]);
+        });
+      }
+      g.restore();
+      ovErr = '';
+    } catch (err) {
+      if (ovErr !== err.message) { ovErr = err.message; setStatus('Overlay (fills / boxes) error: ' + err.message, 'err'); }
+    }
+  }
+
+  // ================================================================
+  // LOWER PANE (RSI + EMA / Volume Oscillator)
+  // ================================================================
+  function destroyPane2() {
+    if (chart2) { try { chart2.remove(); } catch (e) {} }
+    chart2 = null; pane2 = { kind: null, series: [], lines: [] };
+    $('chart2').style.display = 'none';
+  }
+  function chartOptions() {
+    var c = themeCols();
+    return {
+      autoSize: true,
+      layout: { background: { type: 'solid', color: c.bg }, textColor: c.txt },
+      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+      crosshair: { mode: 0 },
+      rightPriceScale: { borderColor: c.bd, minimumWidth: 72 },
+      timeScale: { borderColor: c.bd, timeVisible: !CT_isDaily(), secondsVisible: false, rightOffset: S.chart.rightOff }
+    };
+  }
+  function syncRange(r, other) {
+    if (syncing || !r || !other) return;
+    syncing = true;
+    try { other.timeScale().setVisibleLogicalRange(r); } catch (e) {}
+    syncing = false;
+  }
+  function wsPts(vals, from) {
+    var out = [], C = state.candles, i, v;
+    for (i = 0; i < C.length; i++) {
+      v = vals[i];
+      if (i >= from && !isNa(v)) out.push({ time: C[i][0], value: v }); else out.push({ time: C[i][0] });
+    }
+    return out;
+  }
+  function applyPane() {
+    var P = S.pane, kind = P.kind === 'RSI + its EMA' ? 'rsi' : (P.kind === 'Volume Oscillator' ? 'vo' : 'none');
+    if (kind === 'none' || !state.candles.length) { destroyPane2(); return; }
+    if (!chart2) {
+      $('chart2').style.display = 'block';
+      chart2 = LightweightCharts.createChart($('chart2'), chartOptions());
+      chart2.timeScale().subscribeVisibleLogicalRangeChange(function (r) { syncRange(r, chart); });
+      pane2 = { kind: null, series: [], lines: [] };
+    }
+    if (pane2.kind !== kind) {
+      pane2.series.forEach(function (s) { try { chart2.removeSeries(s); } catch (e) {} });
+      pane2.series = []; pane2.lines = [];
+      if (kind === 'rsi') {
+        var rs = chart2.addLineSeries({ title: 'RSI', priceLineVisible: false, autoscaleInfoProvider: function () { return { priceRange: { minValue: 0, maxValue: 100 } }; } });
+        var re = chart2.addLineSeries({ title: 'RSI EMA', priceLineVisible: false, lastValueVisible: true });   // V7: tag shows the value
+        [70, 50, 30].forEach(function (p) { pane2.lines.push(rs.createPriceLine({ price: p, color: '#555a66', lineWidth: 1, lineStyle: 2, axisLabelVisible: false })); });
+        pane2.series = [rs, re];
+      } else {
+        var vs = chart2.addHistogramSeries({ title: 'Vol Osc %', priceLineVisible: false });
+        [0, 100].forEach(function (p) { pane2.lines.push(vs.createPriceLine({ price: p, color: '#555a66', lineWidth: 1, lineStyle: 2, axisLabelVisible: false })); });
+        pane2.series = [vs];
+      }
+      pane2.kind = kind;
+    }
+    var C = state.candles, closes = C.map(function (c) { return c[4]; }), i;
+    if (kind === 'rsi') {
+      var n = closes.length, alpha = 1 / P.rsiLen, ag = 0, al = 0, rsi = [], d, g2, l2, val;
+      for (i = 0; i < n; i++) {
+        d = i === 0 ? 0 : closes[i] - closes[i - 1];
+        g2 = d > 0 ? d : 0; l2 = d < 0 ? -d : 0;
+        if (i === 0) { ag = g2; al = l2; } else { ag = (1 - alpha) * ag + alpha * g2; al = (1 - alpha) * al + alpha * l2; }
+        val = 50;
+        if (i + 1 >= P.rsiLen && al !== 0) val = 100 - 100 / (1 + ag / al);
+        rsi.push(val);
+      }
+      var re2 = [], a2 = 2 / (P.rsiEma + 1);
+      for (i = 0; i < n; i++) re2.push(i === 0 ? rsi[0] : rsi[i] * a2 + re2[i - 1] * (1 - a2));
+      var st = { lineWidth: P.rsiW, lineStyle: STYLE_ID[P.rsiStyle] || 0 };
+      pane2.series[0].applyOptions({ color: rgba(P.rsiCol, P.rsiOp), lineWidth: st.lineWidth, lineStyle: st.lineStyle });
+      pane2.series[1].applyOptions({ color: rgba(P.rsiEmaCol, P.rsiOp), lineWidth: st.lineWidth, lineStyle: st.lineStyle });
+      pane2.series[0].setData(wsPts(rsi, P.rsiLen - 1));
+      pane2.series[1].setData(wsPts(re2, P.rsiLen - 1));
+    } else {
+      var es = ema(C.map(function (c) { return c[5]; }), P.voS), el = ema(C.map(function (c) { return c[5]; }), P.voL), vo = [];
+      for (i = 0; i < C.length; i++) vo.push(!isNa(es[i]) && !isNa(el[i]) && el[i] ? (es[i] - el[i]) / el[i] * 100 : null);
+      var data = wsPts(vo, 0);
+      data.forEach(function (dd) { if (dd.value !== undefined) dd.color = dd.value >= 100 ? P.voUp : (dd.value >= 0 ? rgba(P.voMid, 45) : P.voDn); });
+      pane2.series[0].setData(data);
+    }
+    chart2.applyOptions({ timeScale: { timeVisible: !CT_isDaily() } });
+    try {
+      var vr = chart.timeScale().getVisibleLogicalRange();
+      if (vr) { syncing = true; chart2.timeScale().setVisibleLogicalRange(vr); syncing = false; }
+    } catch (e) { syncing = false; }
+  }
+
+  // ================================================================
+  // CHART BUILD + DISPLAY
+  // ================================================================
+  function loadLib(i, cb) {
+    if (window.LightweightCharts) { cb(true); return; }
+    if (i >= LIB_URLS.length) { cb(false); return; }
+    var s = document.createElement('script');
+    s.src = LIB_URLS[i];
+    s.onload = function () { cb(!!window.LightweightCharts); };
+    s.onerror = function () { loadLib(i + 1, cb); };
+    document.head.appendChild(s);
+  }
+
+  function saveViewSoon() {
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(function () {
+      stSet('l', 'lc5_view', JSON.stringify({ spacing: state.spacing, gap: state.gap }));
+    }, 400);
+  }
+
+  function buildChart() {
+    var opts = chartOptions();
+    opts.rightPriceScale.scaleMargins = { top: 0.08, bottom: 0.25 };
+    chart = LightweightCharts.createChart($('chart'), opts);
+    candleS = chart.addCandlestickSeries({ upColor: S.chart.upCol, downColor: S.chart.dnCol, borderVisible: true, borderUpColor: S.chart.upCol, borderDownColor: S.chart.dnCol, wickUpColor: S.chart.upCol, wickDownColor: S.chart.dnCol });
+    volS = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+    volMaS = chart.addLineSeries({ priceScaleId: 'vol', color: '#2962FF', lineWidth: 1, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, title: '' });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    chart.subscribeCrosshairMove(function (p) {
+      if (!p || !p.time || !p.seriesData) { legendLast(); return; }
+      var cd = p.seriesData.get(candleS);
+      if (!cd) { legendLast(); return; }
+      var vd = p.seriesData.get(volS);
+      legend([p.time, cd.open, cd.high, cd.low, cd.close, vd ? vd.value : 0]);
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(function (r) {
+      syncRange(r, chart2);
+      if (!noTrack && r && r.to > r.from) {      // remember the candle size / position the user chose
+        try {
+          var wd = chart.timeScale().width();
+          if (wd > 0) state.spacing = wd / (r.to - r.from);
+          state.gap = r.to - (state.candles.length - 1);
+          saveViewSoon();
+        } catch (e) {}
+      }
+      drawOv();
+    });
+    setInterval(drawOv, 150);     // follows vertical price-scale changes that have no event
+    applyTheme();
+  }
+
+  function legend(c) {
+    $('legend').textContent = 'O ' + fmt(c[1]) + '   H ' + fmt(c[2]) + '   L ' + fmt(c[3]) + '   C ' + fmt(c[4]) + '   Vol(' + state.tf + ') ' + fmtVol(c[5]);
+  }
+  function legendLast() { var n = state.candles.length; if (n) legend(state.candles[n - 1]); }
+  function renderHeader() {
+    var n = state.candles.length;
+    if (!n) return;
+    var last = state.candles[n - 1];
+    $('sym').textContent = state.symbol + '  ' + state.tf;
+    $('ltp').textContent = '₹' + fmt(last[4]);
+    var chg = $('chg');
+    if (state.prevClose > 0) {
+      var d = last[4] - state.prevClose, pct = d / state.prevClose * 100;
+      chg.className = d >= 0 ? 'up' : 'down';
+      chg.textContent = (d >= 0 ? '+' : '') + fmt(d) + ' (' + (d >= 0 ? '+' : '') + fmt(pct) + '%)';
+    } else chg.textContent = '';
+    legendLast();
+  }
+  function renderStats() {
+    var s = DATA.stats, el = $('stats');
+    if (!s) { el.textContent = 'Scanner data: not available for this symbol.'; return; }
+    var voHtml = '';
+    if (s.vo !== undefined && s.vo !== null && s.vo !== '') {     // V7: Daily Volume Oscillator (green at 50% or more, red below 0)
+      var vn = parseFloat(String(s.vo).split('%').join('').split(',').join(''));
+      var cls = isNaN(vn) ? '' : (vn >= 50 ? 'up' : (vn < 0 ? 'down' : ''));
+      voHtml = ' &nbsp;|&nbsp; Daily VO <b' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(s.vo) + '</b>';
+    }
+    el.innerHTML = 'Scanner data (' + esc(s.src) + '):&nbsp; Volume <b>' + esc(s.volume) + '</b> &nbsp;|&nbsp; Avg Vol <b>' + esc(s.avgVol) + '</b> &nbsp;|&nbsp; Vol M <b>' + esc(s.volM) + '</b>' + voHtml;
+  }
+  function showRange() {
+    var n = state.candles.length, ts = chart.timeScale();
+    var bars = state.tf === 'M' ? 60 : (state.tf === 'W' ? 100 : (state.tf === 'D' ? 160 : 140));
+    noTrack = true;
+    try {
+      if (state.spacing > 0) {          // keep the candle size / position the user chose
+        ts.applyOptions({ barSpacing: state.spacing });
+        ts.scrollToPosition(state.gap !== null ? state.gap : S.chart.rightOff, false);
+      } else {                          // V7: larger candles by default (was: fit ~140 bars across the width)
+        ts.applyOptions({ barSpacing: DEFAULT_SPACING });
+        ts.scrollToPosition(S.chart.rightOff, false);
+      }
+    } catch (e) {}
+    setTimeout(function () { noTrack = false; }, 700);
+  }
+
+  // ---- full screen / focus mode ----
+  function focusMode() {
+    document.body.classList.toggle('focus');
+    setStatus(document.body.classList.contains('focus') ? 'Focus mode (header row hidden). Press the button again to return.' : 'Focus mode off.', '');
+    setTimeout(drawOv, 300);
+  }
+  function toggleFull() {
+    try {
+      if (document.fullscreenElement) { document.exitFullscreen(); return; }
+      var el = document.documentElement;
+      if (el.requestFullscreen) {
+        var p = el.requestFullscreen();
+        if (p && p.catch) p.catch(function () { focusMode(); });
+      } else focusMode();
+    } catch (e) { focusMode(); }
+  }
+
+  function boot() {
+    loadSettings();
+    state.htf = (DATA.htf || []).map(function (c) { return { d: c[0], o: c[1], h: c[2], l: c[3], c: c[4] }; });
+    state.base = DATA.candles || [];
+    state.candles = aggregate(state.base, state.tf);
+
+    $('info').textContent = DATA.symbol + ' · ' + DATA.tf + (DATA.refresh > 0 ? ' · auto-refresh ' + DATA.refresh + ' s' : ' · auto-refresh off');
+
+    var panel = $('panel');
+    var panelPref = stGet('s', 'lc5_panel');                 // this tab's current choice, else the one saved with 💾 Save
+    if (panelPref === null) panelPref = stGet('l', 'lc5_panel_saved');
+    if (panelPref === '1') { panel.style.display = 'block'; $('indbtn').className = 'on'; }
+    buildPanel();
+    var ps = Number(stGet('s', 'lc5_pscroll') || 0);
+    if (ps > 0) panel.scrollTop = ps;
+    panel.addEventListener('scroll', function () { stSet('s', 'lc5_pscroll', String(panel.scrollTop)); });
+
+    $('indbtn').onclick = function () {
+      var open = panel.style.display === 'block';
+      panel.style.display = open ? 'none' : 'block';
+      $('indbtn').className = open ? '' : 'on';
+      stSet('s', 'lc5_panel', open ? '0' : '1');
+      setTimeout(drawOv, 200);
+    };
+    $('savebtn').onclick = saveSettings;
+    $('themebtn').onclick = function () {
+      S.chart.theme = S.chart.theme === 'Light' ? 'Dark' : 'Light';
+      touch(); buildPanel(); applyTheme(); applyAll();
+    };
+    $('fsbtn').onclick = toggleFull;
+    document.addEventListener('fullscreenchange', function () { setTimeout(drawOv, 300); });
+    window.addEventListener('resize', function () { setTimeout(drawOv, 200); });
+    refreshDirty();
+
+    buildChart();
+    renderStats();
+    if (!state.candles.length) { setStatus('No candle data for this symbol / timeframe.', 'err'); return; }
+    applyAll();
+    showRange();
+    renderHeader();
+    setStatus(DATA.marketOpen ? ('Live - updated ' + DATA.serverTime + ' IST (Kite)') : ('Market closed - last data ' + DATA.serverTime + ' IST (Kite)'), DATA.marketOpen ? 'live' : '');
+  }
+
+  loadLib(0, function (ok) {
+    if (!ok) { setStatus('Could not load the chart library (network blocked?).', 'err'); return; }
+    boot();
+  });
+})();
+</script>
+</body>
+</html>"""
+
+
+def build_live_chart_html(payload):
+    # "</" is escaped so no value can close the script tag early.
+    return LIVE_CHART_HTML.replace("__DATA__", json.dumps(payload).replace("</", "<\\/"))
+
+
+def _chart_daily_vo(daily_rows, live_volume):
+    """V7: Daily Volume Oscillator (1,20) for the chart's stats row — the SAME calculate_volume_oscillator() the
+    dashboard uses, on the daily candles with today's volume replaced by the live quote volume. None if unknown."""
+    try:
+        vols = [float(r[5] or 0) for r in daily_rows]
+        if not vols:
+            return None
+        now = datetime.now(IST)
+        if live_volume is not None:
+            if str(daily_rows[-1][0])[:10] == now.strftime("%Y-%m-%d"):
+                vols[-1] = float(live_volume)
+            elif now.weekday() < 5 and now.time() >= dtime(9, 7):
+                vols.append(float(live_volume))            # today's candle is not in the cached daily list yet
+        if len(vols) < 20:
+            return None
+        return calculate_volume_oscillator(pd.DataFrame({"volume": vols}), short_len=1, long_len=20)
+    except Exception:
+        return None
+
+
+def draw_live_chart(kite_inst, symbol, instrument_token, prev_close, avg_vol, tf_label, height,
+                    refresh_secs, market_is_active, stats_source="Kite live", slot=1):
+    interval, days = LIVE_CHART_TIMEFRAMES[tf_label]
+    hist = fetch_live_chart_candles(kite_inst, instrument_token, interval, days)
+    if not hist:
+        st.info("No candle data available for this symbol / timeframe.")
+        return
+
+    daily = interval == "day"
+    rows = _live_chart_rows(hist, daily)
+    htf = rows if daily else fetch_live_chart_htf(st.session_state.access_token, API_KEY, instrument_token)
+
+    # Live Volume / Avg Vol / Vol M (the same three numbers as the dashboard columns).
+    vol_live = None
+    try:
+        qd = kite_inst.quote([f"NSE:{symbol}"]).get(f"NSE:{symbol}")
+        if qd:
+            vol_live = qd.get("volume")
+            if not prev_close:
+                prev_close = float((qd.get("ohlc") or {}).get("close", 0) or 0)
+    except Exception:
+        pass
+
+    stats = None
+    if vol_live is not None:
+        avg_ok = avg_vol and 0 < avg_vol < 999999999
+        stats = {
+            "volume": format_volume_short(vol_live),
+            "avgVol": format_volume_short(avg_vol) if avg_ok else "N/A",
+            "volM": format_volume_multiple(vol_live / avg_vol) if avg_ok else "N/A",
+            "src": stats_source,
+        }
+        _vo = _chart_daily_vo(htf, vol_live)       # V7: Daily VO (1,20) in the same row
+        if _vo is not None:
+            stats["vo"] = f"{_vo:.2f}%"
+
+    payload = {
+        "symbol": symbol,
+        "tf": tf_label,
+        "prevClose": float(prev_close or 0),
+        "candles": rows,
+        "htf": htf,
+        "stats": stats,
+        "serverTime": datetime.now(IST).strftime("%H:%M:%S"),
+        "marketOpen": bool(market_is_active),
+        "refresh": int(refresh_secs or 0),
+        "slot": "" if slot == 1 else f"_c{slot}",      # V8: separate browser-storage keys for chart 2
+    }
+    components.html(build_live_chart_html(payload), height=height, scrolling=False)
+
+
+def render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active,
+                              groups=None, prev_close_lookup=None, avg_vol_lookup=None,
+                              slot=1, compact=False, tag="", default_h=700, default_refresh_on=15, show_header=True,
+                              focus=False):
+    # V8: slot = chart number (1 or 2), compact = narrow picker rows for the two-chart layouts, tag = layout tag used in
+    # the keys of timeframe / height / auto-refresh (so each layout remembers its own), default_h / default_refresh_on =
+    # starting height and auto-refresh seconds while the market is open.
+    import re as _re
+    import contextlib
+
+    if show_header:
+        st.divider()
+        st.header("📈 View Live Chart")
+
+    groups = {k: v for k, v in (groups or {"All scanner symbols": symbol_options}).items() if v}
+    if not groups:
+        st.info("No symbols available to chart yet.")
+        return
+    prev_close_lookup = prev_close_lookup or {}
+    avg_vol_lookup = avg_vol_lookup or {}
+    kp = "livechart" if slot == 1 else f"livechart{slot}"
+    k_refresh = f"{kp}_refresh{tag}"
+
+    # V7: the WHOLE chart block (pickers + chart) is one fragment, so changing the symbol / timeframe / height /
+    # refresh re-runs only this block (a few Kite calls) instead of the full scanner, and its own timer (run_every)
+    # refreshes only the chart. run_every is fixed when the fragment is created, so when the Auto-refresh choice
+    # changes, one full rerun applies it (applied_refresh below is the value the fragment was created with).
+    default_refresh = default_refresh_on if market_is_active else 0
+    applied_refresh = st.session_state.get(k_refresh, default_refresh)
+    if applied_refresh not in LIVE_CHART_REFRESH_OPTIONS:
+        applied_refresh = default_refresh
+
+    def _section():
+        _tf_help = "Re-pulls the forming candle from Kite. Only this chart reruns, not the whole scanner. " \
+                   "Set it to Off while you are changing indicator settings, then use 🔄 Refresh chart now."
+        _fmt = lambda x: "Off" if x == 0 else f"{x} s"
+        _sym_idx = 0 if slot == 1 else 1          # chart 2 starts on the 2nd symbol of its list
+
+        # V9: Focus mode = slim "type any NSE symbol" row; every other picker sits in a collapsed settings box.
+        typed = ""
+        if focus:
+            fa, fb = st.columns([5, 1])
+            typed = fa.text_input("Type any NSE symbol", key=f"{kp}_typed", label_visibility="collapsed",
+                                  placeholder=f"Chart {slot}: type any NSE symbol (e.g. RELIANCE) and press Enter"
+                                  ).strip().upper()
+            fb.button("🔄", key=f"{kp}_refresh_focus{tag}", use_container_width=True, help="Refresh this chart now")
+        if focus:
+            _chart_area = st.container()      # V10: the chart sits right under the symbol row; settings box goes below it
+            _holder = st.expander("⚙ Chart settings (page / symbol list, timeframe, height, auto-refresh)", expanded=False)
+        else:
+            _chart_area, _holder = contextlib.nullcontext(), contextlib.nullcontext()
+        with _holder:
+            if compact:
+                c1a, c1b = st.columns(2)
+                src = c1a.selectbox("Page / list", list(groups), key=f"{kp}_src")
+                picked = c1b.selectbox("Symbol", groups[src], index=min(_sym_idx, len(groups[src]) - 1),
+                                       key=f"{kp}_sym_{src}")
+                c2a, c2b, c2c = st.columns([3, 2, 2])
+                if not focus:
+                    typed = c2a.text_input("Or type any NSE symbol", key=f"{kp}_typed",
+                                           help="Leave empty to use the symbol picked above.").strip().upper()
+                tf_label = c2b.selectbox("Timeframe", list(LIVE_CHART_TIMEFRAMES), index=2, key=f"{kp}_tf{tag}")
+                refresh_secs = c2c.selectbox(
+                    "Auto-refresh", LIVE_CHART_REFRESH_OPTIONS,
+                    index=LIVE_CHART_REFRESH_OPTIONS.index(default_refresh),
+                    format_func=_fmt, key=k_refresh, help=_tf_help)
+                c3a, c3b = st.columns([3, 2])
+                height = c3a.slider("Height", 450, 1000, default_h, 50, key=f"{kp}_h{tag}")
+                c3b.write("")
+                c3b.button("🔄 Refresh chart now", key=f"{kp}_refresh_now{tag}", use_container_width=True)
+            else:
+                r1a, r1b, r1c = st.columns([2, 3, 2])
+                src = r1a.selectbox("Page / list", list(groups), key=f"{kp}_src")
+                picked = r1b.selectbox("Symbol", groups[src], index=min(_sym_idx, len(groups[src]) - 1),
+                                       key=f"{kp}_sym_{src}")
+                if not focus:
+                    typed = r1c.text_input("Or type any NSE symbol", key=f"{kp}_typed",
+                                           help="Leave empty to use the symbol picked on the left.").strip().upper()
+                r2a, r2b, r2c, r2d = st.columns([4, 2, 2, 2])
+                tf_label = r2a.radio("Timeframe", list(LIVE_CHART_TIMEFRAMES), index=2, horizontal=True,
+                                     key=f"{kp}_tf{tag}")
+                height = r2b.slider("Height", 450, 1000, default_h, 50, key=f"{kp}_h{tag}")
+                refresh_secs = r2c.selectbox(
+                    "Auto-refresh", LIVE_CHART_REFRESH_OPTIONS,
+                    index=LIVE_CHART_REFRESH_OPTIONS.index(default_refresh),
+                    format_func=_fmt, key=k_refresh, help=_tf_help)
+                r2d.write("")
+                r2d.button("🔄 Refresh chart now", key=f"{kp}_refresh_now{tag}", use_container_width=True)
+        if focus:
+            height = int(st.session_state.get("focus_height", FOCUS_HEIGHT))
+        symbol = typed if (typed and _re.fullmatch(r"[A-Z0-9&_.\- ]{1,30}", typed)) else picked
+
+        if hasattr(st, "fragment") and refresh_secs != applied_refresh:
+            st.rerun()          # full rerun, so the new auto-refresh interval takes effect
+
+        with _chart_area:
+            token = token_lookup.get(symbol)
+            prev_close = prev_close_lookup.get(symbol, 0.0)
+            if not token:
+                info = fetch_live_chart_symbol_info(st.session_state.access_token, API_KEY, symbol)
+                if info:
+                    token = info["token"]
+                    prev_close = prev_close or info["prevClose"]
+            if not token:
+                st.warning(f"Instrument token not found for {symbol}.")
+                return
+
+            avg_vol = avg_vol_lookup.get(symbol, 0)
+            src_label = "Kite live" if symbol in avg_vol_lookup else "Kite live, no 20D avg for this symbol"
+
+            draw_live_chart(kite_inst, symbol, token, prev_close, avg_vol, tf_label, height,
+                            refresh_secs, market_is_active, src_label, slot=slot)
+
+            if not focus:
+                st.caption("Indicator settings are stored in this browser: changes are kept while you work, "
+                           "press 💾 Save inside the chart to keep them (and the candle size / Indicators panel) for good. "
+                           "Full screen: ⛶ button inside the chart.")
+
+    if hasattr(st, "fragment"):
+        st.fragment(run_every=(applied_refresh or None))(_section)()
+    else:
+        _section()
+
+
+def render_live_charts(kite_inst, symbol_options, token_lookup, market_is_active,
+                      groups=None, prev_close_lookup=None, avg_vol_lookup=None):
+    """V8: View Live Chart as one chart, two side by side, or two stacked (sidebar 'Live chart layout')."""
+    layout = st.session_state.get("chart_layout", DEFAULT_CHART_LAYOUT)
+    focus = bool(st.session_state.get("focus_mode", False))
+    common = dict(groups=groups, prev_close_lookup=prev_close_lookup, avg_vol_lookup=avg_vol_lookup, focus=focus)
+    if focus:      # V9: tighter top padding so the charts start right under the top of the page
+        st.markdown("<style>.block-container{padding-top:3.2rem !important;} "
+                    "div[data-testid=\"stVerticalBlock\"]{gap:0.45rem !important;}</style>", unsafe_allow_html=True)
+    if layout == "1 chart (as before)":
+        render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active,
+                                  show_header=not focus, **common)
+        return
+    if not focus:
+        st.divider()
+        st.header("📈 View Live Chart")
+    side = layout == "2 side by side"
+    tag = "_sbs" if side else "_stk"
+    kw = dict(compact=side, tag=tag, default_h=750 if side else 650,
+              default_refresh_on=30, show_header=False, **common)
+    if side:
+        left, right = st.columns(2)
+        with left:
+            render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active, slot=1, **kw)
+        with right:
+            render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active, slot=2, **kw)
+    else:
+        render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active, slot=1, **kw)
+        render_live_chart_section(kite_inst, symbol_options, token_lookup, market_is_active, slot=2, **kw)
+
+
+# --- 6. SIDEBAR ---
+
+with st.sidebar:
+    st.header("🕒 Scanner Status")
+    now_ist = datetime.now(IST)
+    st.info(f"Last Updated: {now_ist.strftime('%H:%M:%S')}")
+
+    market_active = is_market_open()
+    if market_active:
+        st.success("Market Status: OPEN (Live Refresh Active) 🟢")
+    else:
+        st.warning("Market Status: CLOSED (Manual Mode / Backtest) 🔴")
+
+    st.divider()
+    st.header("🖥 Screen & Chart Stability")
+    st.radio(
+        "Dashboard auto-refresh", list(SCREEN_MODES), index=list(SCREEN_MODES).index(DEFAULT_SCREEN_MODE),
+        key="screen_mode",
+        help="How often the WHOLE page (quotes, tables and chart) is rebuilt during market hours. Every rebuild can "
+             "make the chart flicker or reset. Choose 'Paused (stable chart)' while you are working on a chart: the "
+             "chart keeps refreshing itself (its own Auto-refresh) and the tables stay as they were until you press "
+             "🔄 Refresh dashboard now."
+    )
+    st.button("🔄 Refresh dashboard now", use_container_width=True)
+    st.radio(
+        "Chart position", CHART_POSITIONS, index=CHART_POSITIONS.index(DEFAULT_CHART_POSITION),
+        key="chart_position",
+        help="'Top of page' puts View Live Chart above the tables, so it stays in view and does not move when the "
+             "tables below it change size."
+    )
+    st.toggle(
+        "🎯 Focus mode (charts only)", value=False, key="focus_mode",
+        help="Moves View Live Chart to the top, hides the title and the picker rows (they stay in a collapsed "
+             "'Chart settings' box), keeps one 'Type any NSE symbol' box per chart and draws the charts taller. "
+             "Use with F11 (browser full screen) and a collapsed sidebar."
+    )
+    if st.session_state.get("focus_mode", False):
+        st.slider("Focus chart height", 400, 1000, FOCUS_HEIGHT, 20, key="focus_height",
+                  help="Chart height in Focus mode. Lower it if the chart's bottom status / timer line is cut off, "
+                       "raise it on a bigger screen.")
+    st.radio(
+        "Live chart layout", CHART_LAYOUTS, index=CHART_LAYOUTS.index(DEFAULT_CHART_LAYOUT), key="chart_layout",
+        help="View Live Chart as two charts side by side, two stacked, or a single chart. Each chart has its own "
+             "symbol / timeframe / refresh pickers and its own saved indicator settings. Tip: collapse this sidebar "
+             "(« at its top) to give the two charts more width."
+    )
+    if st.session_state.get("screen_mode", DEFAULT_SCREEN_MODE) == "Paused (stable chart)":
+        st.caption("Dashboard paused: tables are as of the last refresh. The chart updates itself.")
+
+    st.divider()
+    st.header("⚙️ Display & Alert Controls")
+    tg_master = st.toggle(
+        "📨 Telegram notifications (master switch)", value=TELEGRAM_DEFAULT_ON, key="tg_enabled",
+        help="OFF by default in every new browser session. While OFF nothing is sent to Telegram from this app "
+             "(alerts still show in the dashboard tabs, toasts and the same-day triggered list). The Google Sheet "
+             "keeps sending its own Telegram alerts. Turn ON only if you want this app to send them too."
+    )
+    st.caption("Telegram from this app: ON ✅" if tg_master else "Telegram from this app: OFF 🔕 (default)")
+    st.toggle(
+        "🏔 HAPPY HAPPY scan (HAPPY SF stocks above Previous Week High)", value=PWH_SCAN_DEFAULT_ON, key="pwh_enabled",
+        help="Reads the Google Sheet's HAPPY SF page and lists every stock trading above its Previous Week High in the "
+             "'🏔️ HAPPY HAPPY' dashboard tab. ON by default."
+    )
+    st.toggle(
+        "📨 HAPPY HAPPY Telegram alerts", value=PWH_TG_DEFAULT_ON, key="pwh_tg_enabled",
+        help="Sends ONE Telegram message per stock per day when it first trades above its Previous Week High. "
+             "Works independently of the master switch above (which keeps every other alert off). ON by default. "
+             "Needs the dashboard to be refreshing (not Paused)."
+    )
+    show_all_stocks = st.toggle("Show All Stocks (< 1%)", value=False)
+
+    # V6: the new default alert — ON by default (dashboard tab + PC/Telegram).
+    notify_hb2 = st.toggle(
+        f"Enable Happy Breakout 2.0 {HAPPY_BREAKOUT2_EMOJI} (Vol ≥{HB2_VOL_MULTIPLE}x + "
+        f"Volume ≥{format_volume_short(HB2_MIN_VOLUME)} + VO≥100% + 15m DC UB + RSI≥{HB2_RSI_THRESHOLD})",
+        value=True,
+        help=(
+            f"Fires when ALL are true: Vol Multiple ≥ {HB2_VOL_MULTIPLE}x (volume ÷ 20-day Avg Volume), "
+            f"Volume ≥ {HB2_MIN_VOLUME:,}, Daily Volume Oscillator (1,20) ≥ +{HB2_VO_THRESHOLD:.0f}%, "
+            f"15m Donchian (28, offset 6) close ≥ upper channel, Change % vs PrevClose ≥ "
+            f"{PRICE_MOVE_PCT_THRESHOLD}%, 15m RSI(14) ≥ {HB2_RSI_THRESHOLD}, and 15m RSI above its own "
+            f"34-EMA. Priority tier — checked first each cycle. This SAME condition drives the "
+            f"{HAPPY_BREAKOUT2_EMOJI} Happy Breakout 2.0 dashboard tab. Exits are handled by the "
+            f"9/21-EMA exit engine. Every trigger is also listed in the same-day triggered stocks "
+            f"section at the bottom of the page."
+        )
+    )
+
+    # The three older alerts are KEPT but now default to OFF (enable when needed).
+    notify_combo = st.toggle(
+        f"Enable Happy Breakout {HAPPY_BREAKOUT_EMOJI} ({HAPPY_BREAKOUT_VOL_MULTIPLE}x Avg Vol + "
+        f">{format_volume_short(HAPPY_BREAKOUT_MIN_VOLUME)} + RSI>{HAPPY_BREAKOUT_RSI_THRESHOLD} + VO\u2265100%)",
+        value=False,
+        help=(
+            f"Price \u2265{PRICE_MOVE_PCT_THRESHOLD}% vs PrevClose, Volume > {HAPPY_BREAKOUT_VOL_MULTIPLE}x 20-day "
+            f"Avg Volume AND > {HAPPY_BREAKOUT_MIN_VOLUME:,} shares, 15m Donchian Upper Breakout, "
+            f"15m RSI > {HAPPY_BREAKOUT_RSI_THRESHOLD} AND RSI > its own 34-EMA, Daily Volume Oscillator "
+            f"(1,20) \u2265 +100%. Checked after Happy Breakout 2.0 each cycle. "
+            f"This SAME condition also drives the \U0001F680 Happy Breakout dashboard tab below — "
+            f"the tab and the alert can never disagree. No SL is shown; exits are handled by the "
+            f"9/21-EMA exit engine. OFF by default."
+        )
+    )
+    notify_early = st.toggle(
+        f"Enable Early Watchlist {EARLY_WATCHLIST_EMOJI} (PDH Break: High \u2265 Prev Day High + "
+        f"Vol Multiple > {PDH_VOL_MULTIPLE_THRESHOLD}x + Change \u2265{PRICE_MOVE_PCT_THRESHOLD}%)",
+        value=False,
+        help=(
+            f"Mirrors the Google Sheet's \u2018PDH Break\u2019 page: fires when today's High trades at "
+            f"or above the previous trading day's High, Volume Multiple (today's volume \u00f7 20-day "
+            f"Avg Volume incl. today's live volume) exceeds {PDH_VOL_MULTIPLE_THRESHOLD}x, AND Change % "
+            f"vs PrevClose is \u2265{PRICE_MOVE_PCT_THRESHOLD}%. No RSI, no 15m Donchian breakout, and no "
+            f"Daily Volume Oscillator requirement \u2014 those still don't gate this tier, independently "
+            f"of Happy Breakout. Only checked if no higher-priority tier already fired this cycle for "
+            f"that symbol. No SL is shown; exits are handled by the 9/21-EMA exit engine. OFF by default."
+        )
+    )
+    notify_vol = st.toggle("Enable Individual Volume Alerts", value=False)
+    notify_dc = st.toggle("Enable Individual Donchian Alerts (HAPPY SF)", value=False)
+    notify_gap_filter = st.toggle(
+        f"Enable Gap-Up Filter 🛡️ (Open ≥ {GAP_UP_PCT_THRESHOLD}% above Prev Close → wait for 9:45 High break)",
+        value=True,
+        help=(
+            f"Stocks that open {GAP_UP_PCT_THRESHOLD}% or more above the previous day's close are held back "
+            f"from ALL alert types until they trade above the opening-range high (high of the 9:15 and "
+            f"9:30 candles, known at 9:45). Before 9:45 they never alert; after 9:45 they alert only while "
+            f"LTP is above that high, and then the normal trigger conditions apply. Stocks that did not "
+            f"gap up are unaffected and can alert at any time. Turn this off to restore the previous "
+            f"behaviour. Dashboard tables are not affected."
+        )
+    )
+
+    st.divider()
+    st.header("🚪 Exit Alert Controls")
+    notify_exit1 = st.toggle(
+        f"Enable Exit 1 Alerts (15m close < EMA9 − {ATR_EXIT1_MULTIPLIER}×ATR14)",
+        value=False,
+        help=(
+            f"Early-warning exit stage only — the position stays in Active Managed Trades and is "
+            f"still watched for Final Exit. Requires the 15m closed candle to close BELOW EMA9 by at "
+            f"least {ATR_EXIT1_MULTIPLIER}× the 15m ATR(14) (Wilder-smoothed), instead of a bare EMA "
+            f"touch, so Exit 1 doesn't fire on ordinary EMA-hugging noise. Fires once per trade "
+            f"lifecycle. Turn this off to silence Exit 1 alerts entirely — Final Exit keeps working "
+            f"independently."
+        )
+    )
+    notify_final_exit = st.toggle(
+        "Enable Final Exit Alerts (15m close < EMA21)",
+        value=False,
+        help=(
+            "Removes the symbol from Active Managed Trades entirely, freeing it to fire a brand-new "
+            "Happy Breakout 2.0 / Happy Breakout / Early Watchlist alert later if conditions become "
+            "true again. Logic is unchanged — plain close below the 21-EMA on the last closed 15m "
+            "candle, no ATR buffer. Turn this off to stop positions from being auto-closed — they "
+            "simply stay listed under Active Managed Trades until you turn this back on or reset the "
+            "log manually."
+        )
+    )
+    notify_book_profit = st.toggle(
+        f"Enable Book Profit Alerts {BOOK_PROFIT_EMOJI} (15m RSI ≥ {BOOK_PROFIT_RSI_THRESHOLD:.0f})",
+        value=False,
+        help=(
+            f"Sends a one-time 'BOOK PROFIT' PC + Telegram alert for any symbol in Active Managed "
+            f"Trades when its 15m RSI reaches {BOOK_PROFIT_RSI_THRESHOLD:.0f} or higher. Does not "
+            f"close the trade; Exit 1 / Final Exit keep working independently. OFF by default."
+        )
+    )
+
+    if 'access_token' in st.session_state:
+        st.divider()
+        st.success("Kite Connected ✅")
+        st.code(st.session_state.access_token, language="text")
+
+    if 'access_token' not in st.session_state:
+        st.divider()
+        st.link_button("1. Get Login URL", st.session_state.kite.login_url(), use_container_width=True)
+        token_in = st.text_input("2. Enter Request Token")
+        if st.button("🚀 Activate Session", use_container_width=True):
+            try:
+                clean_token = token_in.split("request_token=")[-1].split("&")[0]
+                data = st.session_state.kite.generate_session(clean_token, api_secret=API_SECRET)
+                st.session_state.access_token = data["access_token"]
+                with open(TOKEN_FILE, "w") as f:
+                    f.write(data["access_token"])
+                st.session_state.kite.set_access_token(data["access_token"])
+                st.rerun()
+            except Exception as e:
+                st.error(f"Error: {e}")
+    else:
+        if st.button("Logout / Reset Session", type="primary", use_container_width=True):
+            if os.path.exists(TOKEN_FILE):
+                os.remove(TOKEN_FILE)
+            st.session_state.clear()
+            st.rerun()
+
+# --- 7. MAIN DATA PROCESSING ---
+
+sheet_log_count = 0
+df_sheet_log = pd.DataFrame()
+
+if 'access_token' in st.session_state:
+    sheets = ["Scanner_Output 1", "Scanner_Output 2", "Scanner_Output 3", "Indices", "GF_Scanner"]
+    all_syms = []
+    gsheet_pct_map = {}
+
+    for ws in sheets:
+        try:
+            df_sheet = conn.read(worksheet=ws)
+            if not df_sheet.empty:
+                syms_in_sheet = df_sheet.iloc[:, 0].dropna().astype(str).tolist()
+                all_syms.extend(syms_in_sheet)
+
+                pct_col_idx = None
+                for idx, col_name in enumerate(df_sheet.columns):
+                    if "%" in str(col_name) or "CHANGE" in str(col_name).upper():
+                        pct_col_idx = idx
+                        break
+
+                for _, row in df_sheet.iterrows():
+                    s_raw = str(row.iloc[0]).strip()
+                    if '=' in s_raw:
+                        s_raw = s_raw.split('"')[1] if '"' in s_raw else s_raw
+                    s_clean = s_raw.replace('=', '').replace('"', '').strip().upper()
+
+                    if s_clean and s_clean not in ['NAN', 'SYMBOL', 'INDEX']:
+                        if pct_col_idx is not None:
+                            val_str = str(row.iloc[pct_col_idx]).replace('%', '').strip()
+                            try:
+                                parsed_val = float(val_str)
+                                if abs(parsed_val) <= 1.0 and parsed_val != 0:
+                                    parsed_val = parsed_val * 100.0
+                                gsheet_pct_map[s_clean] = parsed_val
+                            except ValueError:
+                                pass
+        except Exception:
+            continue
+
+    # READ GSHEET ALERT_LOG
+    try:
+        df_sheet_log = conn.read(worksheet="Alert_Log")
+        if not df_sheet_log.empty:
+            sheet_log_count = len(df_sheet_log)
+
+            if 'Symbol' in df_sheet_log.columns:
+                df_sheet_log['Chart'] = df_sheet_log['Symbol'].apply(
+                    lambda sym: f"https://in.tradingview.com/chart/?symbol=NSE:{sym}"
+                )
+
+            if 'Change %' in df_sheet_log.columns:
+                def format_pct(val):
+                    try:
+                        v = float(val)
+                        if abs(v) <= 1.0 and v != 0:
+                            v = v * 100.0
+                        return f"{v:.2f}%"
+                    except (ValueError, TypeError):
+                        return str(val)
+
+                df_sheet_log['Change %'] = df_sheet_log['Change %'].apply(format_pct)
+    except Exception:
+        df_sheet_log = pd.DataFrame()
+        sheet_log_count = 0
+
+    clean_symbols = []
+    for s in set(all_syms):
+        s_str = str(s).strip()
+        if '=' in s_str:
+            s_str = s_str.split('"')[1] if '"' in s_str else s_str
+        s_str = s_str.replace('=', '').replace('"', '').strip().upper()
+        if s_str and s_str not in ['NAN', 'SYMBOL', 'INDEX']:
+            clean_symbols.append(s_str)
+
+    symbols = ["NSE:" + s for s in clean_symbols]
+    total_fetched_count = len(symbols)
+
+    if not symbols:
+        st.warning("No symbols found across worksheets.")
+        st.stop()
+
+    # V2: Avg Volume is now sourced EXCLUSIVELY from the live 20-day daily
+    # average (last 20 daily candles, SMA basis, including today's still-
+    # forming volume) — the same basis TradingView's Volume indicator uses
+    # (MA Length 20, Volume MA: SMA). The old, separate 22-completed-day
+    # average has been removed so every volume condition in this app (Vol
+    # Multiple, Volume Breakout, Happy Breakout, Early Watchlist, Happy
+    # Breakout 2.0) reads from this one single number.
+    avg_vols_20 = get_daily_avg_vol_20(st.session_state.access_token, API_KEY, symbols)
+    results = []
+
+    try:
+        full_quotes = {}
+        for i in range(0, len(symbols), 100):
+            chunk = symbols[i:i+100]
+            full_quotes.update(st.session_state.kite.quote(chunk))
+    except Exception as e:
+        st.error(f"Kite API Error: {e}. Please re-login via sidebar.")
+        st.stop()
+
+    # Load once per run (not once per symbol) — cheap since it's just a
+    # session_state dict backed by one JSON file.
+    active_trades_snapshot = load_active_trades()
+
+    for s in symbols:
+        try:
+            q = full_quotes.get(s)
+            if not q:
+                continue
+
+            ltp, vol, cl = q['last_price'], q['volume'], q['ohlc']['close']
+            today_high = q['ohlc']['high']  # used by the PDH-Break-mirrored Early Watchlist condition below
+            sym_short = s.replace("NSE:", "")
+
+            if cl > 0:
+                pct = round(((ltp - cl) / cl) * 100, 2)
+            elif sym_short in gsheet_pct_map:
+                pct = round(gsheet_pct_map[sym_short], 2)
+            else:
+                pct = 0.0
+
+            # V2: single Avg Volume source (live 20-day SMA incl. today).
+            avg_v_20 = avg_vols_20.get(s, 0)
+
+            # V2: Volume Breakout conditions now read from the SAME 20-day
+            # live average used everywhere else in this app (avg_v_20),
+            # instead of the old, separate 22-completed-day average.
+            is_vol_break_500k = (vol > (avg_v_20 * 1.1) and pct >= 1.0 and vol >= 500000)
+            is_vol_break_100k = (vol > (avg_v_20 * 1.1) and pct >= 1.0 and vol >= 100000)
+
+            # Volume Multiple is based on current daily volume vs 20-period daily average volume.
+            # Computed BEFORE the lazy-evaluation gate below (avg_v_20 comes from the separately
+            # cached get_daily_avg_vol_20() call, not from the multi-timeframe candle fetch).
+            # NOTE: is_vol_multiple_high still widens should_evaluate to fetch candles for a
+            # symbol below 1% Change % (left untouched, unchanged from before) — but since
+            # is_early_watchlist below now ALSO requires pct >= PRICE_MOVE_PCT_THRESHOLD, a
+            # sub-1% symbol pulled in only via is_vol_multiple_high can no longer actually
+            # qualify for Early Watchlist. It's harmless (just an extra candle fetch on some
+            # symbols) and left in place since nothing was asked to change here.
+            vol_multiple = (vol / avg_v_20) if avg_v_20 > 0 and avg_v_20 < 999999999 else 0.0
+            is_vol_multiple_high = vol_multiple > PDH_VOL_MULTIPLE_THRESHOLD
+
+            # LAZY EVALUATION
+            is_happy_sf_vol_ok = notify_dc and vol_multiple >= HAPPY_SF_VOL_MULTIPLE
+            should_evaluate = show_all_stocks or pct >= 1.0 or is_vol_break_100k or is_vol_multiple_high or is_happy_sf_vol_ok
+
+            rsi_15m_val = 0.0
+            rsi_15m_ema34 = 0.0  # used only by the Happy Breakout / Happy Breakout 2.0 alert conditions below
+
+            if should_evaluate:
+                df_15m, df_1h, df_day, df_week = fetch_multi_timeframe_candles(st.session_state.access_token, API_KEY, q['instrument_token'])
+                vol_osc_pct = calculate_volume_oscillator(df_day, short_len=1, long_len=20)
+                star_score_plain, star_score_html, rsi_15m_val = calculate_5star_score(
+                    df_15m,
+                    df_1h,
+                    df_day,
+                    df_week,
+                    vol_osc_pct=vol_osc_pct,
+                    vol_multiple=vol_multiple
+                )
+
+                # Independent RSI/EMA34 read, used only for the Happy Breakout
+                # / Happy Breakout 2.0 alert conditions — kept separate from the
+                # Score/tooltip logic above so the dashboard table's Score column
+                # is untouched.
+                if df_15m is not None and len(df_15m) >= 34:
+                    _, rsi_15m_ema34 = calculate_rsi_and_ema(df_15m['close'])
+                else:
+                    rsi_15m_ema34 = rsi_15m_val  # can't satisfy "rsi > ema" with insufficient data
+
+                # Donchian 15m Status
+                dc_status, is_dc_breakout = get_donchian_status(df_15m, length=28, offset=6)
+                dc_short_status = dc_status.replace("🚀 UPPER BREAKOUT", "🚀 UB")
+
+                # Display-only RSI(14) for the dashboard's RSI columns
+                # (replaces the old BB Median columns). Independent of the
+                # Score / alert logic above — never feeds any alert condition.
+                disp_rsi_15m = get_latest_rsi(df_15m)
+                disp_rsi_1h = get_latest_rsi(df_1h)
+                disp_rsi_day = get_latest_rsi(df_day)
+                disp_rsi_wk = get_latest_rsi(df_week)
+
+                # Previous Day High — mirrors the Google Sheet's PDH Break scan
+                # (fetchPreviousDayHigh_ / getCachedPreviousDayHigh_): the High of
+                # the most recent COMPLETED trading day, from the same daily
+                # candles already downloaded above for Daily VO % — no extra API
+                # call needed.
+                pdh_value = get_previous_day_high(df_day, now_ist.strftime("%Y-%m-%d"))
+            else:
+                vol_osc_pct = 0.0
+                star_score_plain, star_score_html = "0/5", '<div class="score-tooltip">0/5<div class="tooltip-text"><b>5-Star Checklist Breakdown</b><br><hr style="margin:4px 0;">Not Evaluated</div></div>'
+                df_15m = None
+                dc_short_status, is_dc_breakout = "Below", False
+                disp_rsi_15m = float('nan')
+                disp_rsi_1h = float('nan')
+                disp_rsi_day = float('nan')
+                disp_rsi_wk = float('nan')
+                pdh_value = 0.0  # not known yet — this symbol is simply judged again on the next refresh
+
+            tv_url = f"https://www.tradingview.com/chart/?symbol=NSE:{sym_short}"
+
+            # ============================================================
+            # Happy Breakout 2.0 / Early Watchlist / Happy Breakout conditions
+            # ============================================================
+            vo_ok = vol_osc_pct is not None and pd.notna(vol_osc_pct) and vol_osc_pct >= DAILY_VO_THRESHOLD
+            rsi_above_own_ema = rsi_15m_val > rsi_15m_ema34
+
+            # V6: HAPPY BREAKOUT 2.0 — the single new default alert. ALL true:
+            #  (1) Vol Multiple >= 1.1x          (2) Volume >= 150,000
+            #  (3) Daily VO (1,20) >= +100%      (4) 15m Donchian (28, 6) close >= upper
+            #  (5) Change % vs PrevClose >= 1%   (6) 15m RSI(14) >= 60
+            #  (7) 15m RSI above its own 34-EMA
+            is_happy_breakout2 = (
+                avg_v_20 > 0 and avg_v_20 < 999999999
+                and vol_multiple >= HB2_VOL_MULTIPLE
+                and vol >= HB2_MIN_VOLUME
+                and vo_ok
+                and is_dc_breakout
+                and pct >= PRICE_MOVE_PCT_THRESHOLD
+                and rsi_15m_val >= HB2_RSI_THRESHOLD
+                and rsi_above_own_ema
+            )
+
+            is_happy_breakout = (
+                avg_v_20 > 0 and avg_v_20 < 999999999
+                and vol_multiple > HAPPY_BREAKOUT_VOL_MULTIPLE
+                and vol > HAPPY_BREAKOUT_MIN_VOLUME
+                and pct >= PRICE_MOVE_PCT_THRESHOLD
+                and is_dc_breakout
+                and rsi_15m_val > HAPPY_BREAKOUT_RSI_THRESHOLD
+                and vo_ok
+                and rsi_above_own_ema
+            )
+
+            # PDH BREAK MIRROR (replaces the old Donchian/RSI/VO%-based Early
+            # Watchlist condition): trigger when today's High trades at or
+            # above the previous trading day's High, Volume Multiple (today's
+            # volume ÷ 20-day avg volume incl. today's live volume) exceeds
+            # PDH_VOL_MULTIPLE_THRESHOLD, AND Change % vs PrevClose is >=
+            # PRICE_MOVE_PCT_THRESHOLD — this last condition is the ADDED
+            # logic, shared with Happy Breakout's price-move requirement.
+            # RSI, Donchian, and Daily VO% still do NOT gate this tier, same
+            # as the Sheet's "PDH Break" page. The "Early Watchlist" name is
+            # kept unchanged everywhere below (toggle, Telegram, active-trade
+            # dedup, dashboard tab).
+            is_early_watchlist = (
+                avg_v_20 > 0 and avg_v_20 < 999999999
+                and vol_multiple > PDH_VOL_MULTIPLE_THRESHOLD
+                and pdh_value > 0
+                and today_high >= pdh_value
+                and pct >= PRICE_MOVE_PCT_THRESHOLD
+            )
+
+            # Persistent, exit-gated dedup: a tier only fires once per
+            # lifecycle. A symbol stays "in play" (all tiers unlockable
+            # again) only after Final Exit removes it entirely.
+            existing_trade = active_trades_snapshot.get(sym_short)
+            already_alerted_happy2 = bool(existing_trade and existing_trade.get("alerted_happy2"))
+            already_alerted_happy = bool(existing_trade and existing_trade.get("alerted_happy"))
+            already_alerted_early = bool(existing_trade and existing_trade.get("alerted_early"))
+
+            # Old, unrelated toggles — unchanged, still session-only dedup.
+            alerted_keys = [f"{a['Symbol']}|{a['Type']}" for a in st.session_state.alerts_history]
+
+            # GAP-UP OPENING RANGE FILTER — gate in front of the alert chain only.
+            # Open price falls back to LTP when Kite reports open = 0 (pre-open).
+            open_price = q['ohlc'].get('open', 0) or ltp
+            gap_pct = ((open_price - cl) / cl) * 100.0 if cl > 0 and open_price > 0 else 0.0
+            gap_blocked = False
+            if notify_gap_filter and gap_pct >= GAP_UP_PCT_THRESHOLD:
+                if datetime.now(IST).time() < OPENING_RANGE_END:
+                    gap_blocked = True  # before 9:45: gap-up stocks never alert
+                else:
+                    or_high = get_opening_range_high(df_15m, now_ist.strftime("%Y-%m-%d"))
+                    gap_blocked = not (or_high > 0 and ltp > or_high)
+
+            alert_type = ""
+            if market_active and not gap_blocked:
+                if notify_hb2 and is_happy_breakout2 and not already_alerted_happy2:
+                    alert_type = "Happy Breakout 2.0"
+                elif notify_combo and is_happy_breakout and not already_alerted_happy:
+                    alert_type = "Happy Breakout"
+                elif notify_early and is_early_watchlist and not already_alerted_early:
+                    alert_type = "Early Watchlist Alert"
+                elif notify_vol and is_vol_break_500k and f"{sym_short}|Volume Breakout" not in alerted_keys:
+                    alert_type = "Volume Breakout"
+                elif (notify_dc and is_dc_breakout
+                     and vol_multiple >= HAPPY_SF_VOL_MULTIPLE
+                     and f"{sym_short}|HAPPY SF" not in alerted_keys):
+                     alert_type = "HAPPY SF"
+
+            if alert_type in ("Happy Breakout 2.0", "Happy Breakout", "Early Watchlist Alert"):
+                if alert_type == "Happy Breakout 2.0":
+                    score_emoji = HAPPY_BREAKOUT2_EMOJI
+                elif alert_type == "Happy Breakout":
+                    score_emoji = HAPPY_BREAKOUT_EMOJI
+                else:
+                    score_emoji = EARLY_WATCHLIST_EMOJI
+
+                active_trades = load_active_trades()
+                prior = active_trades.get(sym_short, {})
+                active_trades[sym_short] = {
+                    "instrument_token": q['instrument_token'],
+                    "entry_price": prior.get("entry_price", ltp),
+                    "trigger_time": prior.get("trigger_time", datetime.now(IST).isoformat()),
+                    "alerted_early": prior.get("alerted_early", False) or (alert_type == "Early Watchlist Alert"),
+                    "alerted_happy": prior.get("alerted_happy", False) or (alert_type == "Happy Breakout"),
+                    "alerted_happy2": prior.get("alerted_happy2", False) or (alert_type == "Happy Breakout 2.0"),
+                    "exit1_triggered": prior.get("exit1_triggered", False),
+                    "book_profit_triggered": prior.get("book_profit_triggered", False),
+                    "final_exit_triggered": False
+                }
+                save_active_trades(active_trades)
+                active_trades_snapshot = active_trades  # keep in-loop snapshot fresh for subsequent symbols this run
+
+                trigger_alert(sym_short, alert_type, ltp, score_emoji, chart_url=tv_url)
+                st.session_state.alerts_history.append({
+                    "Symbol": sym_short,
+                    "Type": alert_type,
+                    "Score": score_emoji,
+                    "Time": now_ist.strftime("%H:%M:%S"),
+                    "LTP": ltp,
+                    "Chart": tv_url
+                })
+                # V6: same-day triggered stocks list (persisted)
+                log_todays_trigger(sym_short, alert_type, score_emoji, ltp, chart_url=tv_url)
+
+            elif alert_type:
+                # Old Volume Breakout / Donchian Upper 15m toggles —
+                # unchanged behavior (still shows the numeric 5-star score),
+                # no active_trades involvement.
+                trigger_alert(sym_short, alert_type, ltp, star_score_plain, chart_url=tv_url)
+                st.session_state.alerts_history.append({
+                    "Symbol": sym_short,
+                    "Type": alert_type,
+                    "Score": star_score_plain,
+                    "Time": now_ist.strftime("%H:%M:%S"),
+                    "LTP": ltp,
+                    "Chart": tv_url
+                })
+                # V6: same-day triggered stocks list (persisted)
+                log_todays_trigger(sym_short, alert_type, star_score_plain, ltp, chart_url=tv_url)
+
+            results.append({
+                "Symbol": sym_short,
+                "Score": star_score_html,
+                "LTP": ltp,
+                "Change %": pct,
+                "RSI 15m": disp_rsi_15m,
+                "RSI 1H": disp_rsi_1h,
+                "RSI Day": disp_rsi_day,
+                "RSI Wk": disp_rsi_wk,
+                "Daily VO %": vol_osc_pct,
+                "DC 15m": dc_short_status,
+                "Chart": tv_url,
+                "Volume": format_volume_short(vol),
+                "Avg Volume": format_volume_short(avg_v_20),
+                "Vol Multiple": format_volume_multiple(vol_multiple),
+                # Hidden helper fields (dropped before display).
+                "_vol_multiple_raw": vol_multiple,
+                "_rsi_15m": rsi_15m_val,
+                # The actual current Early Watchlist alert condition for this row (same
+                # boolean used for Telegram/PC alerts — the PDH-Break mirror), used
+                # only to power the Early Watchlist dashboard tab below.
+                "_is_early_watchlist": is_early_watchlist,
+                # V2: the actual current Happy Breakout alert condition for this row
+                # (the SAME boolean used for Telegram/PC alerts), used to power the
+                # Happy Breakout dashboard tab below — this tab and the alert can no
+                # longer disagree, since both read from this one boolean.
+                "_is_happy_breakout": is_happy_breakout,
+                # V6: the actual current Happy Breakout 2.0 alert condition for this row
+                # (the SAME boolean used for Telegram/PC alerts), used to power the
+                # Happy Breakout 2.0 dashboard tab below.
+                "_is_happy_breakout2": is_happy_breakout2
+            })
+        except Exception:
+            continue
+
+    # --- V11: HAPPY HAPPY SCAN (HAPPY SF stocks vs Previous Week High) ---
+    pwh_scan_on = bool(st.session_state.get("pwh_enabled", PWH_SCAN_DEFAULT_ON))
+    df_pwh = pd.DataFrame()
+    pwh_count = 0
+    pwh_sf_total = 0
+    pwh_checked = 0
+    pwh_note = ""
+    if pwh_scan_on:
+        try:
+            df_sf = conn.read(worksheet=PWH_SHEET, ttl=60)
+        except Exception:
+            df_sf = pd.DataFrame()
+            pwh_note = "Could not read the HAPPY SF page of the Google Sheet."
+        sf_info = {}
+        try:
+            if df_sf is not None and not df_sf.empty:
+                cols = {str(c).strip().upper(): c for c in df_sf.columns}
+                def _col(name):
+                    return cols.get(name.upper())
+                for _, row in df_sf.iterrows():
+                    sym_c = _clean_sheet_symbol(row.iloc[0])
+                    if not sym_c:
+                        continue
+                    def _val(name, default="N/A"):
+                        c = _col(name)
+                        if c is None:
+                            return default
+                        v = row[c]
+                        return default if pd.isna(v) else v
+                    sf_info[sym_c] = {
+                        "volm": _val("Vol M"), "vo": _val("Daily VO %"), "ftt": _val("FTT"),
+                    }
+        except Exception:
+            pass
+        pwh_sf_total = len(sf_info)
+        if sf_info:
+            pwh_quotes = {}
+            _missing = [f"NSE:{x}" for x in sf_info if f"NSE:{x}" not in full_quotes]
+            for _i in range(0, len(_missing), 100):
+                try:
+                    pwh_quotes.update(st.session_state.kite.quote(_missing[_i:_i + 100]))
+                except Exception:
+                    pass
+            def _pq(sym_c):
+                return full_quotes.get(f"NSE:{sym_c}") or pwh_quotes.get(f"NSE:{sym_c}")
+            token_by_sym = {x: _pq(x)["instrument_token"] for x in sf_info if _pq(x) and _pq(x).get("instrument_token")}
+            pwh_map, pwh_vols = get_pwh_map(st.session_state.access_token, API_KEY, token_by_sym)
+            pwh_checked = len(pwh_map)
+            _today_done = {e.get("Symbol") for e in load_todays_triggers().get("entries", []) if e.get("Type") in (PWH_ALERT_TYPE, "PWH Break")}   # V12: stocks already alerted today under the old name count as done
+            _rows = []
+            for sym_c, pwh in pwh_map.items():
+                q = _pq(sym_c)
+                ltp = float(q.get("last_price") or 0)
+                cl = float((q.get("ohlc") or {}).get("close") or 0)
+                if ltp <= 0 or pwh <= 0 or ltp <= pwh:
+                    continue
+                above = (ltp / pwh - 1.0) * 100.0
+                chg = ((ltp - cl) / cl * 100.0) if cl > 0 else 0.0
+                avg_v = avg_vols_20.get(f"NSE:{sym_c}", 0)
+                vol_live = q.get("volume")
+                if avg_v and 0 < avg_v < 999999999 and vol_live is not None:
+                    volm_txt = format_volume_multiple(vol_live / avg_v)
+                else:
+                    volm_txt = str(sf_info[sym_c]["volm"])
+                # V13: Daily VO (1,20) is calculated here with the app's own calculate_volume_oscillator() — completed daily
+                # volumes + today's LIVE volume — the same value the Kite / TradingView "Volume Osc 1 20" shows. (V11/V12 read the
+                # sheet's cell, which is stored as a fraction — 4.04 for 404% — and showed it 100x too small.)
+                vo_txt = "N/A"
+                try:
+                    _vv = list(pwh_vols.get(sym_c) or [])
+                    if vol_live is not None and len(_vv) >= 19:
+                        _vo = calculate_volume_oscillator(pd.DataFrame({"volume": _vv + [float(vol_live)]}), short_len=1, long_len=20)
+                        vo_txt = f"{_vo:.2f}%"
+                except Exception:
+                    vo_txt = "N/A"
+                if vo_txt == "N/A":      # fallback: the sheet's value (a fraction unless the text already has a % sign)
+                    vo_v = sf_info[sym_c]["vo"]
+                    try:
+                        _raw = str(vo_v).strip()
+                        _f = float(_raw.replace('%', '').replace(',', '').strip())
+                        vo_txt = f"{_f:.2f}%" if '%' in _raw else f"{_f * 100.0:.2f}%"
+                    except Exception:
+                        vo_txt = str(vo_v)
+                tv_u = f"https://in.tradingview.com/chart/?symbol=NSE:{sym_c}"
+                _rows.append({
+                    "Symbol": sym_c, "LTP": ltp, "PWH": pwh, "% Above PWH": round(above, 2),
+                    "Change %": round(chg, 2), "Vol M": volm_txt, "Daily VO %": vo_txt,
+                    "SF FTT": str(sf_info[sym_c]["ftt"]), "Chart": tv_u,
+                    "_new": sym_c not in _today_done,
+                })
+            _rows.sort(key=lambda r: -r["% Above PWH"])
+            if _rows:
+                df_pwh = pd.DataFrame(_rows)
+            pwh_count = len(_rows)
+
+            # alerts: first time today above PWH (optionally only while not too far above it)
+            if market_active:
+                _fresh = [r for r in _rows if r["_new"] and (PWH_MAX_EXT_PCT <= 0 or r["% Above PWH"] <= PWH_MAX_EXT_PCT)]
+                for _n, r in enumerate(_fresh):
+                    solo = _n < PWH_MAX_TG_PER_RUN
+                    trigger_pwh_alert(r["Symbol"], r["LTP"], r["PWH"], r["% Above PWH"], r["Change %"],
+                                      r["Vol M"], r["Daily VO %"], chart_url=r["Chart"], send_tg=solo)
+                    st.session_state.alerts_history.append({
+                        "Symbol": r["Symbol"], "Type": PWH_ALERT_TYPE, "Score": PWH_EMOJI,
+                        "Time": now_ist.strftime("%H:%M:%S"), "LTP": r["LTP"], "Chart": r["Chart"]
+                    })
+                    log_todays_trigger(r["Symbol"], PWH_ALERT_TYPE, PWH_EMOJI, r["LTP"], chart_url=r["Chart"])
+                if len(_fresh) > PWH_MAX_TG_PER_RUN:
+                    _rest = _fresh[PWH_MAX_TG_PER_RUN:]
+                    send_telegram_raw(
+                        f"{PWH_ALERT_TYPE}: {len(_rest)} more stocks\n"
+                        + "\n".join(f"{r['Symbol']}  Entry: \u20b9{_tg_price(r['LTP'])}" for r in _rest[:40]),
+                        allow_pwh=True
+                    )
+            if not df_pwh.empty:
+                df_pwh = df_pwh.drop(columns=["_new"], errors="ignore")
+            if pwh_checked < len(token_by_sym):
+                pwh_note = f"PWH loaded for {pwh_checked} of {len(token_by_sym)} HAPPY SF stocks (the rest load over the next refreshes)."
+
+    # Execute active exit rules engine during live trading hours
+    if market_active:
+        process_active_trade_exits(
+            st.session_state.kite, st.session_state.access_token, API_KEY,
+            notify_exit1=notify_exit1, notify_final_exit=notify_final_exit
+        )
+        # NEW: optional Book Profit alerts (15m RSI >= 90) — toggle OFF by default
+        if notify_book_profit:
+            process_book_profit_alerts(
+                st.session_state.access_token, API_KEY, full_quotes
+            )
+
+    # --- 8. DASHBOARD DISPLAY ---
+
+    if results:
+        df_full = pd.DataFrame(results).sort_values(by="Change %", ascending=False)
+        df_display = df_full if show_all_stocks else df_full[df_full['Change %'] >= 1.0]
+
+        def get_numeric_vol(val):
+            try:
+                if isinstance(val, (int, float)):
+                    return float(val)
+                val_str = str(val).replace(',', '').strip().upper()
+                if 'K' in val_str:
+                    return float(val_str.replace('K', '')) * 1_000
+                elif 'M' in val_str:
+                    return float(val_str.replace('M', '')) * 1_000_000
+                elif 'L' in val_str:
+                    return float(val_str.replace('L', '')) * 100_000
+                elif 'CR' in val_str:
+                    return float(val_str.replace('CR', '')) * 10_000_000
+                return float(val_str)
+            except Exception:
+                return 0.0
+
+        if 'Volume' in df_display.columns:
+            df_display['vol_numeric'] = df_display['Volume'].apply(get_numeric_vol)
+        elif 'Vol' in df_display.columns:
+            df_display['vol_numeric'] = df_display['Vol'].apply(get_numeric_vol)
+        else:
+            df_display['vol_numeric'] = 0.0
+
+        # V6: Happy Breakout 2.0 tab — filtered on the exact same boolean used
+        # for the Telegram/PC Happy Breakout 2.0 alerts (Vol Multiple >=1.1x +
+        # Volume >=150k + Daily VO >=100% + 15m Donchian Upper Breakout +
+        # Change % >=1% + 15m RSI >=60 + RSI above its own EMA34).
+        df_hb2 = df_display[df_display['_is_happy_breakout2'] == True].copy()
+
+        # V2: Happy Breakout tab — filtered on the exact same boolean used
+        # for the Telegram/PC Happy Breakout alerts (Vol Multiple >2.5x +
+        # Volume >500k + Change % >=1% + 15m Donchian Upper Breakout + 15m
+        # RSI >70 + RSI above its own EMA34 + Daily VO% >=100%). This tab
+        # and the alert can no longer disagree, since both now read from
+        # this one boolean (was previously a separate, looser 1.1x/RSI>65
+        # filter, independent of the alert).
+        df_combo = df_display[df_display['_is_happy_breakout'] == True].copy()
+
+        # Early Watchlist tab — filtered on the exact same boolean used for
+        # the Telegram/PC Early Watchlist alerts (PDH-Break mirror + added
+        # Change % condition: today's High \u2265 Previous Day High AND
+        # Volume Multiple > PDH_VOL_MULTIPLE_THRESHOLD AND Change % \u2265
+        # PRICE_MOVE_PCT_THRESHOLD). Independent of df_combo's Happy
+        # Breakout filter.
+        df_early = df_display[df_display['_is_early_watchlist'] == True].copy()
+
+        # Clean temporary/hidden helper columns before anything gets displayed
+        for df_item in [df_display, df_hb2, df_combo, df_early]:
+            df_item.drop(columns=['vol_numeric', '_vol_multiple_raw', '_rsi_15m', '_is_early_watchlist', '_is_happy_breakout', '_is_happy_breakout2'], inplace=True, errors='ignore')
+
+        hb2_count = len(df_hb2)
+        combo_count = len(df_combo)
+        early_count = len(df_early)
+        vol_count = len(df_display[df_display['Daily VO %'] > 0]) if 'Daily VO %' in df_display.columns else 0
+        dc_count = len(df_display[df_display['DC 15m'].astype(str).str.contains("🚀", na=False)]) if 'DC 15m' in df_display.columns else 0
+        history_count = len(st.session_state.alerts_history)
+
+        # V7: when "Chart position = Top of page" the chart is drawn into this slot (filled at the end of the run).
+        chart_slot = st.container()
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Total Sheet Symbols", f"{total_fetched_count}")
+        c2.metric("Active Filtered Stocks", f"{len(df_display)}")
+        c3.metric("GSheets Alert_Log Count", f"{sheet_log_count}")
+        c4.metric("Live PC Alerts Logged", f"{history_count}")
+
+        view_mode = st.radio(
+            "Table View Mode:",
+            ["Rich View (Popups Enabled)", "Sortable Mode (Backtest)"],
+            horizontal=True
+        )
+
+        t_hb2, t_combo, t_early, t_main, t_vol, t_dc, t_pwh, t_gsheet_log, t_log = st.tabs([
+            f"{HAPPY_BREAKOUT2_EMOJI} Happy Breakout 2.0 ({hb2_count})",
+            f"🚀 Happy Breakout ({combo_count})",
+            f"🚩 Early Watchlist ({early_count})",
+            f"📊 Market ({len(df_display)})",
+            f"🔥 Volume ({vol_count})",
+            f"📈 Donchian 15m ({dc_count})",
+            f"{PWH_EMOJI} HAPPY HAPPY ({pwh_count})",
+            f"📋 GSheet Alert_Log ({sheet_log_count})",
+            f"📜 Live History ({history_count})"
+        ])
+
+        col_config = {
+            "Score": st.column_config.TextColumn("Score"),
+            "LTP": st.column_config.NumberColumn("LTP", format="₹%.2f"),
+            "Change %": st.column_config.NumberColumn("Change %", format="%.2f%%"),
+            "RSI 15m": st.column_config.NumberColumn("RSI 15m", format="%.2f"),
+            "RSI 1H": st.column_config.NumberColumn("RSI 1H", format="%.2f"),
+            "RSI Day": st.column_config.NumberColumn("RSI Day", format="%.2f"),
+            "RSI Wk": st.column_config.NumberColumn("RSI Wk", format="%.2f"),
+            "Daily VO %": st.column_config.NumberColumn("Daily VO %", format="%.2f%%"),
+            "Volume": st.column_config.TextColumn("Volume"),
+            "Avg Volume": st.column_config.TextColumn("Avg Volume"),
+            "Vol Multiple": st.column_config.TextColumn("Vol Multiple"),
+            "Chart": st.column_config.LinkColumn("Chart", display_text="Open TV ↗")
+        }
+
+        def render_custom_table(df_to_render):
+            """Renders HTML table supporting hover tooltips and styled UI elements."""
+            if df_to_render.empty:
+                st.info("No stocks match the current criteria.")
+                return
+
+            df_calc = df_to_render.copy()
+            if 'Chart' in df_calc.columns:
+                df_calc['Chart'] = df_calc['Chart'].apply(lambda x: f'<a href="{x}" target="_blank">Open TV ↗</a>')
+
+            if 'Daily VO %' in df_calc.columns:
+                df_calc['Daily VO %'] = df_calc['Daily VO %'].apply(
+                    lambda x: f"+{x:.2f}% 🟢" if isinstance(x, (int, float)) and x >= 100.0 else (f"{x:.2f}%" if isinstance(x, (int, float)) else str(x))
+                )
+
+            # RSI columns: 2-decimal value, or "N/A" when not evaluated / not enough candles.
+            for rsi_col in ['RSI 15m', 'RSI 1H', 'RSI Day', 'RSI Wk']:
+                if rsi_col in df_calc.columns:
+                    df_calc[rsi_col] = df_calc[rsi_col].apply(
+                        lambda x: f"{x:.2f}" if isinstance(x, (int, float)) and pd.notna(x) else "N/A"
+                    )
+
+            html_code = df_calc.to_html(escape=False, index=False, classes="custom-table")
+            st.markdown(html_code, unsafe_allow_html=True)
+
+        def render_dataframe_mode(df_to_render):
+            """Renders native Streamlit dataframe using defined col_config."""
+            if df_to_render.empty:
+                st.info("No stocks match the current criteria.")
+                return
+
+            df_calc = df_to_render.copy()
+            if 'Score' in df_calc.columns:
+                df_calc['Score'] = df_calc['Score'].apply(lambda x: str(x).rsplit('>', 1)[-1] if '>' in str(x) else str(x))
+
+            st.dataframe(
+                df_calc,
+                column_config=col_config,
+                hide_index=True,
+                use_container_width=True
+            )
+
+        def display_data(df_data):
+            if view_mode == "Rich View (Popups Enabled)":
+                render_custom_table(df_data)
+            else:
+                render_dataframe_mode(df_data)
+
+        # --- TAB CONTENT RENDERING ---
+        with t_hb2:
+            st.subheader(f"{HAPPY_BREAKOUT2_EMOJI} Happy Breakout 2.0 Candidates")
+            display_data(df_hb2)
+
+        with t_combo:
+            st.subheader("🚀 Happy Breakout Candidates")
+            display_data(df_combo)
+
+        with t_early:
+            st.subheader("🚩 Early Watchlist Candidates")
+            display_data(df_early)
+
+        with t_main:
+            st.subheader("📊 Full Market Overview")
+            display_data(df_display)
+
+        with t_vol:
+            st.subheader("🔥 High Volume Oscillator Filter")
+            df_vol_filtered = df_display[df_display['Daily VO %'] > 0] if 'Daily VO %' in df_display.columns else pd.DataFrame()
+            display_data(df_vol_filtered)
+
+        with t_dc:
+            st.subheader("📈 Donchian 15m Upper Breakouts")
+            df_dc_filtered = df_display[df_display['DC 15m'].astype(str).str.contains("🚀", na=False)] if 'DC 15m' in df_display.columns else pd.DataFrame()
+            display_data(df_dc_filtered)
+
+        with t_pwh:
+            st.subheader(f"{PWH_EMOJI} HAPPY HAPPY — HAPPY SF stocks trading above their Previous Week High")
+            if not pwh_scan_on:
+                st.info("HAPPY HAPPY scan is switched OFF in the sidebar.")
+            else:
+                st.caption(f"{pwh_count} of {pwh_sf_total} HAPPY SF stocks are above PWH. " + (pwh_note or "")
+                           + (f" Telegram: {'ON' if st.session_state.get('pwh_tg_enabled', PWH_TG_DEFAULT_ON) else 'OFF'}"
+                              " (one message per stock per day)."))
+                if df_pwh.empty:
+                    st.info("No HAPPY SF stock is above its Previous Week High right now.")
+                else:
+                    st.dataframe(
+                        df_pwh,
+                        column_config={
+                            "LTP": st.column_config.NumberColumn("LTP", format="₹%.2f"),
+                            "PWH": st.column_config.NumberColumn("PWH", format="₹%.2f"),
+                            "% Above PWH": st.column_config.NumberColumn("% Above PWH", format="%.2f%%"),
+                            "Change %": st.column_config.NumberColumn("Change %", format="%.2f%%"),
+                            "Chart": st.column_config.LinkColumn("Chart", display_text="Open TV ↗"),
+                        },
+                        hide_index=True, use_container_width=True
+                    )
+
+        with t_gsheet_log:
+            st.subheader("📋 Historical Google Sheets Alert Log")
+            if not df_sheet_log.empty:
+                st.data_editor(
+                    df_sheet_log,
+                    column_config={
+                        "Chart": st.column_config.LinkColumn(
+                            "Chart Link",
+                            display_text="View Chart 📈",
+                            help="Click to open TradingView chart"
+                        ),
+                    },
+                    hide_index=True,
+                    disabled=True,
+                    use_container_width=True
+                )
+            else:
+                st.info("No historical alerts found in GSheets.")
+
+        with t_log:
+            st.subheader("📜 Live PC Session Triggered Alerts Log")
+            if st.session_state.alerts_history:
+                df_hist = pd.DataFrame(st.session_state.alerts_history)
+                st.dataframe(
+                    df_hist,
+                    column_config=col_config,
+                    use_container_width=True,
+                    hide_index=True
+                )
+                if st.button("Clear Live History", type="secondary"):
+                    st.session_state.alerts_history = []
+                    st.rerun()
+            else:
+                st.info("No live alerts triggered in this session yet.")
+
+        # --- ACTIVE TRADES MONITORING SECTION ---
+        st.divider()
+        st.header("🎯 Active Managed Trades (9/21 EMA Exit Monitor)")
+        active_trades = load_active_trades()
+
+        if active_trades:
+            active_rows = []
+            for sym, tdata in active_trades.items():
+                tier_label = []
+                if tdata.get("alerted_happy2"):
+                    tier_label.append(HAPPY_BREAKOUT2_EMOJI)
+                if tdata.get("alerted_happy"):
+                    tier_label.append(HAPPY_BREAKOUT_EMOJI)
+                if tdata.get("alerted_early"):
+                    tier_label.append(EARLY_WATCHLIST_EMOJI)
+                active_rows.append({
+                    "Symbol": sym,
+                    "Tier": " ".join(tier_label) if tier_label else "-",
+                    "Entry Price": tdata.get("entry_price", 0.0),
+                    "Trigger Time": tdata.get("trigger_time", "").replace("T", " ")[:19],
+                    "Exit 1": "⚠️ Triggered" if tdata.get("exit1_triggered") else "Active 🟢",
+                    "Final Exit": "❌ Closed" if tdata.get("final_exit_triggered") else "Holding 🟢",
+                    "Chart": f"https://www.tradingview.com/chart/?symbol=NSE:{sym}"
+                })
+
+            df_active = pd.DataFrame(active_rows)
+            st.dataframe(
+                df_active,
+                column_config={
+                    "Chart": st.column_config.LinkColumn("Chart", display_text="Open TV ↗"),
+                    "Entry Price": st.column_config.NumberColumn("Entry Price", format="₹%.2f")
+                },
+                hide_index=True,
+                use_container_width=True
+            )
+
+            if st.button("Reset Active Trades Log", type="secondary"):
+                save_active_trades({})
+                st.success("Active trades cleared successfully.")
+                st.rerun()
+        else:
+            st.info("No active managed trades currently tracked.")
+
+        # --- LIVE INTERACTIVE CHART (TradingView lightweight-charts, Kite live data) ---
+        # (EDIT 2: replaces the old call block at the very bottom of the script; keep the 8-space indent, inside "if results:")
+        def _uniq(seq):
+            return list(dict.fromkeys([
+                str(x).strip().upper() for x in seq
+                if str(x).strip() and str(x).strip().upper() not in ("NAN", "SYMBOL", "INDEX")
+            ]))
+
+        chart_symbols = _uniq(df_full["Symbol"].tolist())
+        token_lookup = {
+            _s.replace("NSE:", ""): _q["instrument_token"]
+            for _s, _q in full_quotes.items() if "instrument_token" in _q
+        }
+        prev_close_lookup = {
+            _s.replace("NSE:", ""): float((_q.get("ohlc") or {}).get("close", 0) or 0)
+            for _s, _q in full_quotes.items()
+        }
+        avg_vol_lookup = {_s.replace("NSE:", ""): _v for _s, _v in avg_vols_20.items()}
+
+        _active_now = load_active_trades()
+        for _s, _t in _active_now.items():
+            if _t.get("instrument_token"):
+                token_lookup.setdefault(_s, _t["instrument_token"])
+
+        _gs_syms = []
+        if not df_sheet_log.empty and "Symbol" in df_sheet_log.columns:
+            _gs_syms = _uniq(df_sheet_log["Symbol"].tolist())
+
+        _vol_syms = (
+            _uniq(df_display[df_display["Daily VO %"] > 0]["Symbol"].tolist())
+            if "Daily VO %" in df_display.columns else []
+        )
+        _dc_syms = (
+            _uniq(df_display[df_display["DC 15m"].astype(str).str.contains("🚀", na=False)]["Symbol"].tolist())
+            if "DC 15m" in df_display.columns else []
+        )
+
+        _today_entries = load_todays_triggers().get("entries", [])
+
+        chart_groups = {
+            "All scanner symbols": chart_symbols,
+            f"{HAPPY_BREAKOUT2_EMOJI} Happy Breakout 2.0": _uniq(df_hb2["Symbol"].tolist()),
+            "🚀 Happy Breakout": _uniq(df_combo["Symbol"].tolist()),
+            "🚩 Early Watchlist": _uniq(df_early["Symbol"].tolist()),
+            "📊 Market (filtered)": _uniq(df_display["Symbol"].tolist()),
+            "🔥 Volume": _vol_syms,
+            "📈 Donchian 15m": _dc_syms,
+            f"{PWH_EMOJI} HAPPY HAPPY": (_uniq(df_pwh["Symbol"].tolist()) if not df_pwh.empty else []),
+            "📋 GSheet Alert_Log": _gs_syms,
+            "🎯 Active Trades": _uniq(list(_active_now.keys())),
+            "📅 Today's Triggered": _uniq([e.get("Symbol", "") for e in _today_entries]),
+        }
+
+        if st.session_state.get("chart_position", DEFAULT_CHART_POSITION) == "Top of page" \
+                or st.session_state.get("focus_mode", False):
+            with chart_slot:
+                render_live_charts(
+                    st.session_state.kite, chart_symbols, token_lookup, market_active,
+                    groups=chart_groups, prev_close_lookup=prev_close_lookup, avg_vol_lookup=avg_vol_lookup
+                )
+        else:
+            render_live_charts(
+                st.session_state.kite, chart_symbols, token_lookup, market_active,
+                groups=chart_groups, prev_close_lookup=prev_close_lookup, avg_vol_lookup=avg_vol_lookup
+            )
+
+        # --- V6: SAME-DAY TRIGGERED STOCKS LIST (bottom of the page) ---
+        # Every stock that fired a PC/Telegram entry alert TODAY (IST), any tier.
+        # Persisted in todays_triggers.json, resets automatically each new day.
+        st.divider()
+        _td = load_todays_triggers()
+        _entries = _td.get("entries", [])
+        st.header(f"📅 Today's Triggered Stocks ({len(_entries)}) — {_td.get('date', '')}")
+
+        if _entries:
+            _rows = []
+            for e in _entries:
+                _sym = e.get("Symbol", "")
+                _q = full_quotes.get(f"NSE:{_sym}")
+                _cur = float(_q["last_price"]) if _q and _q.get("last_price") else None
+                _trig = float(e.get("Trigger LTP", 0) or 0)
+                _since = round(((_cur - _trig) / _trig) * 100.0, 2) if (_cur is not None and _trig > 0) else None
+                _cl = float((_q.get("ohlc") or {}).get("close", 0) or 0) if _q else 0.0
+                _chg = round(((_cur - _cl) / _cl) * 100.0, 2) if (_cur is not None and _cl > 0) else None
+                _rows.append({
+                    "Time": e.get("Time", ""),
+                    "Symbol": _sym,
+                    "Type": e.get("Type", ""),
+                    "Score": e.get("Score", ""),
+                    "Trigger LTP": _trig,
+                    "Current LTP": _cur,
+                    "Since Trigger %": _since,
+                    "Change %": _chg,
+                    "Chart": e.get("Chart") or f"https://www.tradingview.com/chart/?symbol=NSE:{_sym}"
+                })
+
+            df_today = pd.DataFrame(_rows).iloc[::-1].reset_index(drop=True)  # latest trigger first
+            st.dataframe(
+                df_today,
+                column_config={
+                    "Trigger LTP": st.column_config.NumberColumn("Trigger LTP", format="₹%.2f"),
+                    "Current LTP": st.column_config.NumberColumn("Current LTP", format="₹%.2f"),
+                    "Since Trigger %": st.column_config.NumberColumn("Since Trigger %", format="%.2f%%"),
+                    "Change %": st.column_config.NumberColumn("Change %", format="%.2f%%"),
+                    "Chart": st.column_config.LinkColumn("Chart", display_text="Open TV ↗")
+                },
+                hide_index=True,
+                use_container_width=True
+            )
+            if st.button("Clear Today's Triggered List", type="secondary"):
+                _write_todays_triggers({"date": _td.get("date", ""), "entries": []})
+                st.session_state["todays_triggers"] = {"date": _td.get("date", ""), "entries": []}
+                st.rerun()
+        else:
+            st.info("No stocks have triggered an alert today yet.")
+
+else:
+    st.info("Click 'Activate Session' or adjust sidebar filters to display market data.")
